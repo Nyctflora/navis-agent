@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Navis</string>
+    <string name="accessibility_service_label">Navis</string>
+    <string name="accessibility_service_description">根据你的指令读取界面、点击、滚动和输入。你可以随时暂停、接管或停止任务。</string>
+    <string name="qs_tile_stop_label">停止 Navis</string>
+</resources>

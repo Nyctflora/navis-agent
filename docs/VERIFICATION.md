@@ -31,6 +31,13 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 | Layout | Check the light and dark themes, a 320 dp wide viewport at 1.35 font scale, and rotation. |
 | Update | From a lower version with the same production signer, check, download, grant installation permission, confirm in Android, and recheck the version. |
 
+### Results for the signed 1.0.0 build
+
+- **Direct upgrade:** installed over the project's compatible 0.4.0 APK on a separate emulator disk. The app UID and original install time were preserved.
+- **In-app upgrade:** a private 0.9.9 test build found [1.0.0 on GitHub](https://github.com/Nyctflora/navis-agent/releases/tag/v1.0.0), downloaded it and launched the Android installer. After confirmation, the installed APK matched the published SHA-256 digest, the UID and first install time stayed the same, and another check reported the current version.
+- **After installation:** Android 15 disabled the accessibility service on the in-app path. We reviewed the [restricted setting](https://support.google.com/android/answer/12623953) in App info and enabled the service again through Android's accessibility settings. After a cold boot the shortcut retained its size, transparency and position. With Wi-Fi and cellular data disabled, we entered “打开设置” using the Pinyin keyboard and verified that Settings opened.
+- **Offline navigation:** Clock reached Stopwatch from the clock tab. A separate task submitted from the floating panel reached the Battery page in Settings. Both destinations were checked against the task result.
+
 ## Performance and size
 
 The comparison is against the local 0.4.0 source snapshot. On a Windows x64 host running JDK 21, the median feature-building time per observation fell from **0.952 ms to 0.576 ms** (39.5% lower). This measures the JVM feature extractor only. It excludes device input, accessibility polling, native inference, provider calls and app launch time.

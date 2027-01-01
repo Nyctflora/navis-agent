@@ -217,7 +217,8 @@ enum class ProtocolErrorCode {
     VERIFICATION_FAILED,
     SERVICE_DISCONNECTED,
     USER_STOPPED,
-    SCREEN_UNREADABLE
+    SCREEN_UNREADABLE,
+    UNSUPPORTED_ACTION
 }
 
 /** 结构化回执保存动作结果与脱敏后的证据。 */

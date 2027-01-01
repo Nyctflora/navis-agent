@@ -15,7 +15,7 @@ Navis reads Android's accessibility tree, proposes a step, checks the target aga
 ## First run
 
 1. Install the signed **ARM64** APK on Android 11 or newer. Open Navis and enable its accessibility service in system settings.
-2. All launchable apps are in scope by default, except Navis and protected system components. To limit access use **应用范围**. Start in **本机** (on device). On a Chinese-language device with Clock installed, try `打开时钟，进入秒表`.
+2. All launchable apps are in scope by default, except Navis and protected system components. To limit access, use **允许操作的应用**. Start in **本机** (on device). On a Chinese-language device with Clock installed, try `打开时钟，进入秒表` and tap **开始任务**.
 3. Watch the target app. The floating controls and notification let you pause or stop. Navis asks you to pick a target when labels conflict. Sending and submitting are disabled by default.
 
 Swipe between Tasks, Conversation and Settings, or tap and drag along the bottom bar. Turn on **设置 → 悬浮窗** for a draggable shortcut. Swipe it toward the edge to tuck it away. Tap the handle to type, or pull inward to bring the bubble back. Size, opacity and dock position are remembered. Check **设置 → 版本更新** to download an update and open Android's installer.
@@ -23,6 +23,7 @@ Swipe between Tasks, Conversation and Settings, or tap and drag along the bottom
 ## How it works
 
 - **Local.** Navis Nano is a bundled INT8 ranker. Explicit launch requests resolve against the installed catalog before inference. A missing or blocked target never falls back to another app. The model handles subsequent actions and visible nodes. It works best with short, explicit Chinese instructions and accessible labels. A missing or uncertain target can require a manual step.
+- **Opening a chat.** For a request like `打开QQ，切换到晴岚的聊天界面`, both planners use the same local route. Navis looks for the exact contact name, can search in the app and checks the conversation title and input area before reporting success. The route never types in a message field.
 - **Cloud.** Configure an OpenAI-compatible endpoint and enable tree sharing to use a remote planner. Vision, realtime microphone audio and screen sharing have separate controls. Credentials are stored locally with Android Keystore protection.
 - **Conversation.** A compatible realtime WebSocket endpoint supports text and voice. External services require your own credentials. No credentials are included.
 - **Updates.** A manual check reads a small manifest from this repository's latest release. Navis validates the download, package identity, version and signing certificate before handing it to the system installer.

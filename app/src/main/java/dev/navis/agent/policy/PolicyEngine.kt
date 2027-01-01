@@ -344,6 +344,13 @@ class PolicyEngine(
             )
         }
 
+        val anchor = if (envelope.action is AgentAction.Click) observation.clickTargetOf(node) else node
+        if (!node.isEnabled || anchor == null) {
+            return PolicyDecision.Denied(
+                ProtocolErrorCode.UNSUPPORTED_ACTION, "这个位置不能直接操作，请手动打开目标页面。"
+            )
+        }
+
         if (requireEditable && !node.isEditable) {
             return PolicyDecision.Denied(
                 ProtocolErrorCode.INVALID_PARAMS,
@@ -351,7 +358,8 @@ class PolicyEngine(
             )
         }
 
-        if (!requireEditable && matchesProhibitedSideEffect(node, observation, goal.prohibitedKeywords)) {
+        if (!requireEditable && (matchesProhibitedSideEffect(node, observation, goal.prohibitedKeywords) ||
+                (anchor !== node && matchesProhibitedSideEffect(anchor, observation, goal.prohibitedKeywords)))) {
             if (!goal.allowSubmit) {
                 return PolicyDecision.Denied(
                     ProtocolErrorCode.PROHIBITED_SIDE_EFFECT,

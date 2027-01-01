@@ -10,31 +10,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-// 常驻彩色背景上以墨蓝区分操作与正文，保留深浅主题对比度。
+// 纸面、墨色与指针紫。背景与内容层只用明度区分，避免依赖投影。
 private val Day = lightColorScheme(
-    primary = Color(0xFF315BA9), onPrimary = Color.White,
-    primaryContainer = Color(0xFFDFEBFF), onPrimaryContainer = Color(0xFF17458F),
-    secondary = Color(0xFF3C455A), onSecondary = Color.White,
+    primary = Color(0xFF6543CB), onPrimary = Color.White,
+    primaryContainer = Color(0xFFEFE9FF), onPrimaryContainer = Color(0xFF5232AB),
+    secondary = Color(0xFF575163), onSecondary = Color.White,
     secondaryContainer = Color(0xFFEDEAF2), onSecondaryContainer = Color(0xFF2A2631),
     tertiary = Color(0xFF247454),
-    background = Color(0xFFFAFBFE), onBackground = Color(0xFF162035),
-    surface = Color.White, onSurface = Color(0xFF162035),
+    background = Color(0xFFF7F6F9), onBackground = Color(0xFF211F28),
+    surface = Color.White, onSurface = Color(0xFF211F28),
     surfaceContainer = Color(0xFFF0EEF4), surfaceContainerLow = Color(0xFFFAF9FC),
-    surfaceContainerHigh = Color(0xFFEDEBF1), surfaceVariant = Color(0xFFEEF2F8),
-    onSurfaceVariant = Color(0xFF47546A), outline = Color(0xFF67768D),
-    outlineVariant = Color(0xFFE4E9F2), error = Color(0xFFB63446)
+    surfaceContainerHigh = Color(0xFFEDEBF1), surfaceVariant = Color(0xFFF2F0F6),
+    onSurfaceVariant = Color(0xFF6E6879), outline = Color(0xFF858090),
+    outlineVariant = Color(0xFFE5E2EA), error = Color(0xFFB63446)
 )
 private val Night = darkColorScheme(
-    primary = Color(0xFFADC9FF), onPrimary = Color(0xFF002E67),
-    primaryContainer = Color(0xFF233E63), onPrimaryContainer = Color(0xFFDCEBFF),
+    primary = Color(0xFFC6B3FF), onPrimary = Color(0xFF311971),
+    primaryContainer = Color(0xFF382B56), onPrimaryContainer = Color(0xFFE6DBFF),
     secondary = Color(0xFFCBC4DA), onSecondary = Color(0xFF292434),
     secondaryContainer = Color(0xFF38343F), onSecondaryContainer = Color(0xFFE2DDEB),
     tertiary = Color(0xFF82D9AE),
-    background = Color(0xFF0F1420), onBackground = Color(0xFFF4F1F9),
-    surface = Color(0xFF1D2535), onSurface = Color(0xFFF4F1F9),
+    background = Color(0xFF141318), onBackground = Color(0xFFF4F1F9),
+    surface = Color(0xFF201F26), onSurface = Color(0xFFF4F1F9),
     surfaceContainer = Color(0xFF2D2A35), surfaceContainerLow = Color(0xFF26242C),
-    surfaceContainerHigh = Color(0xFF37343D), surfaceVariant = Color(0xFF293347),
-    onSurfaceVariant = Color(0xFFC3CCDE), outline = Color(0xFF9992A8),
+    surfaceContainerHigh = Color(0xFF37343D), surfaceVariant = Color(0xFF2B2833),
+    onSurfaceVariant = Color(0xFFBAB4C6), outline = Color(0xFF9992A8),
     outlineVariant = Color(0xFF38353F), error = Color(0xFFFFA9AF)
 )
 

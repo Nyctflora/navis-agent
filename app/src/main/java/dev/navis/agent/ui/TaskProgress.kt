@@ -1,5 +1,6 @@
 package dev.navis.agent.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -16,6 +17,10 @@ import dev.navis.agent.runtime.NavisRuntime
 
 @Composable
 internal fun ActiveTask(coordinator: TaskCoordinator, state: TaskRunSnapshot, connected: Boolean, access: () -> Unit) {
+    val activity = LocalActivity.current
+    fun revealTarget() {
+        if (state.latestObservation?.packageName in state.allowedPackages) activity?.moveTaskToBack(true)
+    }
     GlowCard(state.status == TaskStatus.RUNNING) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(state.instruction, fontSize = 18.sp, lineHeight = 28.sp, maxLines = 5)
@@ -24,20 +29,26 @@ internal fun ActiveTask(coordinator: TaskCoordinator, state: TaskRunSnapshot, co
             state.pendingChoice?.let { p ->
                 Text(p.question)
                 p.options.forEach { answer ->
-                    OutlinedButton({ coordinator.submitUserChoice(p.selectionKey, answer) }, Modifier.fillMaxWidth()) {
+                    OutlinedButton({
+                        revealTarget()
+                        coordinator.submitUserChoice(p.selectionKey, answer)
+                    }, Modifier.fillMaxWidth()) {
                         Text(answer)
                     }
                 }
                 if (p.options.isEmpty()) {
                     var answer by remember(p.selectionKey) { mutableStateOf("") }
                     OutlinedTextField(answer, { answer = it }, Modifier.fillMaxWidth(), label = { Text("回答") })
-                    PrimaryAction("继续", answer.isNotBlank()) { coordinator.submitUserChoice(p.selectionKey, answer.trim()) }
+                    PrimaryAction("继续", answer.isNotBlank()) {
+                        revealTarget()
+                        coordinator.submitUserChoice(p.selectionKey, answer.trim())
+                    }
                 }
             }
             state.pendingConfirmation?.let { request ->
                 Text("确认操作：${request.targetSummary}", fontWeight = FontWeight.SemiBold)
                 Text(request.consequenceSummary, color = colors.onSurfaceVariant)
-                PrimaryAction("仅允许这一次") { coordinator.respondToConfirmation(true) }
+                PrimaryAction("仅允许这一次") { revealTarget(); coordinator.respondToConfirmation(true) }
                 OutlinedButton({ coordinator.respondToConfirmation(false) }, Modifier.fillMaxWidth()) { Text("拒绝") }
             }
             state.takeoverPrompt?.let {
@@ -54,7 +65,7 @@ internal fun ActiveTask(coordinator: TaskCoordinator, state: TaskRunSnapshot, co
             FilledTonalButton({ coordinator.requestUserTakeover() }, Modifier.weight(1f)) { Text("接管") }
         }
         TaskStatus.PAUSED, TaskStatus.WAITING_USER_TAKEOVER ->
-            if (connected) PrimaryAction("继续任务") { coordinator.resume() } else PrimaryAction("开启无障碍服务", onClick = access)
+            if (connected) PrimaryAction("继续任务") { revealTarget(); coordinator.resume() } else PrimaryAction("开启无障碍服务", onClick = access)
         else -> Unit
     }
     if (state.pendingConfirmation == null) {

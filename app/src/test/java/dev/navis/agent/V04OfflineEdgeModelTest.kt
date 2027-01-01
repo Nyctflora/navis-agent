@@ -260,6 +260,23 @@ class V04OfflineEdgeModelTest {
     }
 
     @Test
+    fun chatRequestUsesTheSearchEntryInsteadOfAStaticLabel() = runBlocking {
+        val qq = InstalledAppInfo("com.tencent.mobileqq", "QQ")
+        val apps = listOf(weather, wechat, qq)
+        val input = launchInput("帮我打开QQ，切换到晴岚的聊天界面", apps)
+        val planner = LocalEdgePlanner(createManager()) { apps }
+        val launch = planner.proposeNext(input) as PlannerOutput.ProposeAction
+        assertEquals(AgentAction.OpenApp(qq.packageName), launch.action)
+        val page = input.observation.copy(packageName = qq.packageName, nodes = listOf(
+            UiNode("label", "Text", "TextView", text = "晴岚", bounds = UiBounds(20, 400, 600, 488)),
+            UiNode("button", "Button", "Button", contentDescription = "搜索", isClickable = true,
+                bounds = UiBounds(20, 150, 700, 265))
+        ))
+        val next = planner.proposeNext(input.copy(observation = page)) as PlannerOutput.ProposeAction
+        assertEquals(AgentAction.Click("button"), next.action)
+    }
+
+    @Test
     fun explicitNameNeverFallsThroughToWeather() = runBlocking {
         val installed = listOf(weather, books, wechat)
         val planner = LocalEdgePlanner(createManager()) { installed }

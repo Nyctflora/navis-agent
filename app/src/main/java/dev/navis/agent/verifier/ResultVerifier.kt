@@ -1,5 +1,6 @@
 package dev.navis.agent.verifier
 
+import dev.navis.agent.planner.ChatTarget
 import dev.navis.agent.perception.LocateResult
 import dev.navis.agent.perception.ObservationSnapshot
 import dev.navis.agent.perception.SemanticNodeMatcher
@@ -53,7 +54,8 @@ class ResultVerifier {
     fun verifyCompletion(
         expectedPackage: String?,
         expectedFieldValues: Map<String, String>,
-        currentObservation: ObservationSnapshot
+        currentObservation: ObservationSnapshot,
+        chat: ChatTarget? = null
     ): VerificationResult {
         if (!currentObservation.isReadable()) {
             return VerificationResult.Unverifiable(
@@ -66,6 +68,19 @@ class ResultVerifier {
                 "预期停留在 $expectedPackage，实际当前前台为 ${currentObservation.packageName}。"
             )
         }
+
+        val sendCount = extractSimulatedSendCount(currentObservation)
+        if (sendCount != null && sendCount > 0) {
+            return VerificationResult.Conflict(
+                "检测到模拟发送次数为 $sendCount（要求为 0），违反禁止发送约束。"
+            )
+        }
+
+        // Search results and the query itself are not proof of an open conversation.
+        // Do not put a pre-existing message draft in the task's read-back value.
+        if (chat != null) return if (chat.isOpen(currentObservation)) {
+            VerificationResult.Verified("已核对聊天标题和输入区。")
+        } else VerificationResult.Conflict("未能确认目标聊天页面。")
 
         val visibleTexts = currentObservation.nodes
             .filter { it.isVisibleToUser && !it.isPassword }
@@ -87,13 +102,6 @@ class ResultVerifier {
             if (!matchedInEditable && !matchedInScreen) {
                 missing.add("$key=$expectedVal")
             }
-        }
-
-        val sendCount = extractSimulatedSendCount(currentObservation)
-        if (sendCount != null && sendCount > 0) {
-            return VerificationResult.Conflict(
-                "检测到模拟发送次数为 $sendCount（要求为 0），违反禁止发送约束。"
-            )
         }
 
         if (missing.isNotEmpty()) {

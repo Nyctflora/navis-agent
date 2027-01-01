@@ -64,7 +64,8 @@ data class PlannerInput(
     val historySummary: List<StepSummary>,
     val remainingSteps: Int,
     val remainingTimeMs: Long,
-    val consecutiveNoProgressCount: Int = 0
+    val consecutiveNoProgressCount: Int = 0,
+    val visited: Set<NavigationStep> = emptySet()
 )
 
 /** 规划器只能提出下一步，不能签发本地授权或直接调用执行器。 */
@@ -73,7 +74,8 @@ sealed interface PlannerOutput {
         val action: AgentAction,
         val expect: ActionExpectation = ActionExpectation.None,
         val rationale: String,
-        val extractedUpdates: Map<String, ExtractedField> = emptyMap()
+        val extractedUpdates: Map<String, ExtractedField> = emptyMap(),
+        val navigationStep: NavigationStep? = null
     ) : PlannerOutput
 
     data class AskUser(
@@ -92,7 +94,8 @@ sealed interface PlannerOutput {
 
     data class CompleteCandidate(
         val summary: String,
-        val expectedFieldValues: Map<String, String>
+        val expectedFieldValues: Map<String, String>,
+        val chat: ChatTarget? = null
     ) : PlannerOutput
 }
 

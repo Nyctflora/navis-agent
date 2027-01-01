@@ -79,6 +79,13 @@ class TaskMemory(
         lastVerifiedSummary = summary
     }
 
+    fun resetRetryWindow() {
+        consecutiveNoProgressCount = 0
+        consecutiveSameActionNoProgressCount = 0
+        lastPageActionSignature = null
+        resetSetTextFailures()
+    }
+
     fun recordProgress(pageActionSignature: String, madeProgress: Boolean) {
         if (madeProgress) {
             consecutiveNoProgressCount = 0

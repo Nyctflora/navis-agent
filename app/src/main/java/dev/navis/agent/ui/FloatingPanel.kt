@@ -92,7 +92,7 @@ internal fun FloatingPanel(
             val focus = remember { FocusRequester() }
             val keyboard = LocalSoftwareKeyboardController.current
             val ready = scope.loaded && scope.selected.isNotEmpty()
-            var issue by remember(draft, scope.selected) { mutableStateOf("") }
+            var issue by remember(draft, scope) { mutableStateOf("") }
             fun run() {
                 if (!ready) open() else if (draft.isNotBlank()) submit(offline) { issue = it }
             }

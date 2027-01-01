@@ -116,10 +116,11 @@ data class ObservationSnapshot(
     /** 与系统执行器对齐：标签与可点击行之间可能隔着多层布局，不跨越滚动容器。 */
     fun clickTargetOf(node: UiNode): UiNode? {
         var item = node
-        for (level in 0..5) {
+        for (level in 0..MAX_ACTION_PARENTS) {
             if (!item.isEnabled || !item.isVisibleToUser || item.isPassword) return null
+            if (level > 0 && item.isScrollable) break
             if (item.isClickable) return item
-            if (item.isScrollable || level == 5) break
+            if (item.isScrollable || level == MAX_ACTION_PARENTS) break
             item = parentOf(item) ?: break
         }
         return null
@@ -148,6 +149,8 @@ data class ObservationSnapshot(
     fun isReadable(): Boolean = !isProtectedWindow && packageName.isNotBlank() && nodes.isNotEmpty()
 
     companion object {
+        const val MAX_ACTION_PARENTS = 12
+
         fun computeFingerprint(
             packageName: String,
             windowId: Int,

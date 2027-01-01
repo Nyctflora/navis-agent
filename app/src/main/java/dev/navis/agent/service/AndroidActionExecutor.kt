@@ -134,14 +134,17 @@ class AndroidActionExecutor(
         return try {
             val target = findActionableSelfOrParent(liveNode, accessibilityAction)
             if (target == null) {
-                ExecutionResult.Failed(ProtocolErrorCode.EXECUTION_FAILED, "目标节点及其父容器不支持该操作")
+                ExecutionResult.Failed(ProtocolErrorCode.UNSUPPORTED_ACTION, "这个位置不能直接操作，请手动打开目标页面。")
             } else {
-                val ok = target.performAction(accessibilityAction)
-                if (target !== liveNode) safeRecycle(target)
+                val ok = try {
+                    target.performAction(accessibilityAction)
+                } finally {
+                    if (target !== liveNode) safeRecycle(target)
+                }
                 if (ok) {
                     ExecutionResult.Dispatched("NODE_ACTION($accessibilityAction) on $nodeId")
                 } else {
-                    ExecutionResult.Failed(ProtocolErrorCode.EXECUTION_FAILED, "系统 performAction 返回 false")
+                    ExecutionResult.Failed(ProtocolErrorCode.UNSUPPORTED_ACTION, "应用没有接受这次操作，请手动打开目标页面。")
                 }
             }
         } finally {
@@ -162,6 +165,10 @@ class AndroidActionExecutor(
             ?: return ExecutionResult.Failed(ProtocolErrorCode.NODE_NOT_FOUND, "实时窗口中未找到编辑框节点 $nodeId")
 
         return try {
+            val current = if (liveNode.isShowingHintText) "" else liveNode.text?.toString().orEmpty()
+            if (!liveNode.isEditable || liveNode.isPassword || current != uiNode.text.orEmpty()) {
+                return ExecutionResult.Failed(ProtocolErrorCode.STALE_OBSERVATION, "输入框内容已变化，请重新读屏。")
+            }
             liveNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -630,6 +637,14 @@ class AndroidActionExecutor(
 
         fun scoreNode(candidate: AccessibilityNodeInfo): Int {
             if (candidate.isPassword || !candidate.isVisibleToUser || !candidate.isEnabled) return -1
+            // A recycled row or replacement editor can have the same bounds and resource ID.
+            if (target.isEditable != candidate.isEditable) return -1
+            if (target.isEditable) {
+                if (target.viewIdResourceName != null && target.viewIdResourceName != candidate.viewIdResourceName) return -1
+                if (!target.hintText.isNullOrBlank() && target.hintText != candidate.hintText?.toString()) return -1
+            } else if (!target.text.isNullOrBlank() && target.text != candidate.text?.toString()) return -1
+            else if (target.text.isNullOrBlank() && !target.contentDescription.isNullOrBlank() &&
+                target.contentDescription != candidate.contentDescription?.toString()) return -1
             var score = 0
             if (!target.viewIdResourceName.isNullOrBlank() &&
                 candidate.viewIdResourceName == target.viewIdResourceName
@@ -701,9 +716,13 @@ class AndroidActionExecutor(
         action: Int
     ): AccessibilityNodeInfo? {
         if (supportsAction(node, action)) return node
+        val clicking = action == AccessibilityNodeInfo.ACTION_CLICK || action == AccessibilityNodeInfo.ACTION_LONG_CLICK
+        if (clicking && node.isScrollable) return null
         var current = node.parent
         var hops = 0
-        while (current != null && hops < 5) {
+        while (current != null && hops < ObservationSnapshot.MAX_ACTION_PARENTS) {
+            if (!current.isEnabled || !current.isVisibleToUser || current.isPassword ||
+                (clicking && current.isScrollable)) break
             if (supportsAction(current, action)) return current
             val next = current.parent
             safeRecycle(current)

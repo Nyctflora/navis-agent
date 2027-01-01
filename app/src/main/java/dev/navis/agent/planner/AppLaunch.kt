@@ -10,7 +10,7 @@ import java.text.Normalizer
 internal object AppLaunch {
     private val launch = Regex("""^(?:(?:你好|麻烦你?|请你?|帮我|给我|我想|替我)[，,\s]*){0,4}(?:打开|启动|运行|切换到|切到|open\s+)(?:一下)?\s*(.+)$""", RegexOption.IGNORE_CASE)
     private val reversedLaunch = Regex("""^(?:请|帮我|请帮我)?把\s*(.+?)\s*(?:打开|启动)(?:一下)?$""")
-    private val boundary = Regex("""[,，。;；!！?？\n]|(?:然后|接着|并且|并进入|进入|切换到|前往|切到|查看|查一下|搜索|发消息给|找到|帮我|并打开|再打开)""")
+    private val boundary = Regex("""[,，。;；!！?？\n]|(?:然后|接着|并且|帮我|(?:并|再|后)?(?:进入|切换到|切换至|前往|切到|跳转到|跳到|查看|查一下|搜索|发消息给|找到|打开|点开|查找))""")
     private val destination = Regex("""^(?:进入|切换到|前往|切到)\s*([^，,。;；!！?？\n]+)$""")
     private val spaces = Regex("""\s+""")
     private val appSuffix = Regex("""(?:应用程序|应用|软件|app)$""")
@@ -90,6 +90,7 @@ internal object AppLaunch {
         } else allowed.singleOrNull() ?: return PlannerOutput.AskUser(
             "要打开哪个“$raw”？", allowed.map(::label), choice, "发现同名应用，请按包名选择。"
         )
+        ChatTarget.parse(target.packageName, tail)?.let { return it.next(input) }
         if (input.observation.packageName == target.packageName) {
             if (tail.isEmpty()) return PlannerOutput.CompleteCandidate("已打开“${target.label}”。", emptyMap())
             return destination.matchEntire(tail)?.let { navigate(it.groupValues[1].trim()) }

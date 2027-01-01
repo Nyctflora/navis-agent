@@ -1,4 +1,4 @@
-# Verifying Navis 1.1.0
+# Verifying Navis 1.1.1
 
 ## Build and tests
 
@@ -7,13 +7,13 @@
   :fixture-catalog:assembleDebug :fixture-draft:assembleDebug
 ```
 
-The local test run covered **41 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning and launch resolution (11), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
+The local test run covered **51 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning and launch resolution (12), chat navigation (9), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
 
 The signed package is built for ARM64, Android 11 or later. Android lint flags missing native x86-64 support for ChromeOS, which is outside the phone target. Verify APK Signature Scheme v3 and 16 KB alignment with the Android SDK:
 
 ```sh
-apksigner verify --verbose --print-certs Navis-1.1.0-arm64-v8a.apk
-zipalign -c -P 16 4 Navis-1.1.0-arm64-v8a.apk
+apksigner verify --verbose --print-certs Navis-1.1.1-arm64-v8a.apk
+zipalign -c -P 16 4 Navis-1.1.1-arm64-v8a.apk
 ```
 
 Release signer SHA-256: `cb09fb014df6e77a7b4dda9bdacb0f47a08e2d38c43507e943f16a6187bfb761`. The APK digest changes with each release; use the matching `SHA256SUMS` asset.
@@ -27,11 +27,20 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 | Direct upgrade | Install the 1.0.0 release first, then install the signed APK over it. The package UID and first installation time must stay the same. |
 | App targeting | With Weather and WeChat Books installed, try “打开微信” without WeChat, then install WeChat. Test both input surfaces, a restricted scope, and two test apps with the same label. Verify the foreground package and task result. |
 | Scope | Start with a fresh install, change the scope, then select **全选 → 完成**. Install and remove a test app while Navis is open. |
+| Chat navigation | Use a synthetic list with an exact match, a longer name, a message-history preview, a non-interactive label and multiple namesakes. Verify the selected conversation, untouched draft and zero sends. |
 | Navigation | Swipe the content, tap a tab, then drag across two tabs in both directions. Check the pill, title and visible page together. |
 | Local task | Allow Clock and Settings. Start on a different tab in Clock and enter “打开时钟，进入秒表”. Check the selected tab and task result. Repeat with “打开设置，进入电池”. |
 | Floating input | Change size and transparency, drag across the screen, expand the input, move it by its handle and submit a task. Swipe to tuck, drag inward to restore and tap the edge to expand. Check automatic docking and height restoration after opening and closing the keyboard on both sides. |
 | Layout | Check the light and dark themes, a 320 dp wide viewport at 1.35 font scale, and rotation. |
 | Update | From a lower version with the same production signer, check, download, grant installation permission, confirm in Android, and recheck the version. |
+
+### 1.1.1 results
+
+- **Installation:** the signed 4,136,999-byte package upgraded the 1.1.0 installation in place, retaining its application UID, first install time, scope and floating preferences. The APK matched the release manifest, passed signature v3 and 16 KB alignment checks, and contained the 1.1.1 changelog.
+- **Conversation:** an offline fixture with fictional contacts provided a static label, a longer name, a history hit and one exact match separated from its clickable row by ten nested layouts. From the Navis home screen the signed build opened the conversation in four actions (2.9 s on this run). The prefilled draft stayed intact; the simulated send counter remained zero. Selecting the second of two namesakes opened the second conversation.
+- **Recovery:** a development build also exercised a touch-only row in a short list, pausing on a missing name, and resuming after opening the correct conversation manually. A changed list invalidates a pending choice. The unit suite covers rejected clicks, nonempty searches and application, title, composer and send-counter checks.
+- **Interface:** checked the restored task card, the start button, bottom navigation, large text at 320 dp, dark theme and rotation. On the signed build, opened and folded the floating panel, checked the changelog and opened Clock's Stopwatch without starting it.
+- **Official QQ boundary:** removed the fixture, installed the official Android QQ 9.5.5 package (`com.tencent.mobileqq`) on the same air-gapped emulator and repeated the request. Navis opened QQ, recognized its first-run agreement and handed control back in two steps. Neither choice was pressed. No account was signed in; contact navigation inside an authenticated QQ session remains unverified.
 
 ### 1.1.0 results
 

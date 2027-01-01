@@ -12,6 +12,7 @@ import dev.navis.agent.perception.SensitiveRedactor
 import dev.navis.agent.planner.ExtractedField
 import dev.navis.agent.planner.Planner
 import dev.navis.agent.planner.PlannerInput
+import dev.navis.agent.planner.NavigationStep
 import dev.navis.agent.planner.PlannerOutput
 import dev.navis.agent.planner.TaskGoal
 import dev.navis.agent.policy.ConfirmationRequest
@@ -200,6 +201,8 @@ class TaskCoordinator(
                 )
                 return null
             }
+            // A manual intervention starts a new retry window, not a new task budget.
+            activeMemory?.resetRetryWindow()
             isStoppedFlag.set(false)
             activeSegmentStartMs = clockMs()
             myRevision = revisionCounter.incrementAndGet()
@@ -353,9 +356,11 @@ class TaskCoordinator(
         resumeConfirmedEnvelope: Boolean,
         target: SelectedTarget?
     ) {
+        val visited = mutableSetOf<NavigationStep>()
         var pendingTarget = target
         var staleRecoveryCount = 0
         var executePendingConfirmed = resumeConfirmedEnvelope
+        var returning = _state.value.latestObservation?.takeIf { it.packageName != selfPackageName }
 
         try {
             while (isRevisionActive(myRevision)) {
@@ -371,7 +376,7 @@ class TaskCoordinator(
                             publishStateLocked(
                                 status = TaskStatus.PAUSED,
                                 stepLabel = "无障碍服务已断开",
-                                reason = "执行期间无障碍服务已断开，请重新启用后点击“继续执行”重新读屏。"
+                                reason = "执行期间无障碍服务已断开，请重新启用后点“继续任务”。"
                             )
                         }
                     }
@@ -387,7 +392,10 @@ class TaskCoordinator(
                 }
 
                 updateRunningStepLabel(myRevision, "正在读取当前页面快照")
-                val obs = observationSource.captureWhenReady(selfPackageName)
+                val previous = returning
+                returning = null
+                val obs = if (previous == null) observationSource.captureWhenReady(selfPackageName)
+                    else captureAfterReturn(previous.takeIf { pendingTarget != null || executePendingConfirmed })
 
                 val screenshotStatus = if (hooks.shouldProbeScreenshot()) {
                     probeScreenshotStatus()
@@ -487,7 +495,8 @@ class TaskCoordinator(
                         historySummary = memory.history.takeLast(12),
                         remainingSteps = remainingSteps,
                         remainingTimeMs = remainingTimeMs,
-                        consecutiveNoProgressCount = memory.consecutiveNoProgressCount
+                        consecutiveNoProgressCount = memory.consecutiveNoProgressCount,
+                        visited = visited.toSet()
                     )
                 )
 
@@ -570,6 +579,7 @@ class TaskCoordinator(
                         val verifyOutcome = verifier.verifyCompletion(
                             expectedPackage = goal.destinationPackage,
                             expectedFieldValues = proposal.expectedFieldValues,
+                            chat = proposal.chat,
                             currentObservation = obs
                         )
                         when (verifyOutcome) {
@@ -661,14 +671,15 @@ class TaskCoordinator(
                         )
 
                         // 派发前重新读屏，无法唯一重定位时重新规划。
-                        if (requiresLiveWindowFreshness(envelope.action)) {
+                        if (requiresLiveWindowFreshness(envelope.action) ||
+                            (proposal.navigationStep != null && envelope.action == AgentAction.Back)) {
                             val liveObs = observationSource.captureObservation(excludePackageName = selfPackageName)
                             if (!isRevisionActive(myRevision)) {
                                 recordLateDiscardIfStopped(memory)
                                 return
                             }
                             // 同名条目按用户选定的位置派发，必须再次确认整页未变。
-                            val fresh = liveObs != null && if (fromChoice) obs.sameInteractiveScreen(liveObs)
+                            val fresh = liveObs != null && if (fromChoice || proposal.navigationStep != null) obs.sameInteractiveScreen(liveObs)
                                 else isActionStillFresh(envelope.action, obs, liveObs)
                             if (!fresh) {
                                 staleRecoveryCount += 1
@@ -711,8 +722,11 @@ class TaskCoordinator(
                             }
                         }
 
+                        proposal.navigationStep?.let(visited::add)
+                        if (fromChoice) visited.add(NavigationStep.OPEN_RESULT)
                         val shouldContinue = evaluateAndExecuteEnvelope(
                             envelope = envelope,
+                            searching = proposal.navigationStep == NavigationStep.FILTER,
                             planningObs = obs,
                             goal = goal,
                             memory = memory,
@@ -748,12 +762,30 @@ class TaskCoordinator(
         }
     }
 
+    // Moving the task UI behind the target is asynchronous. Never dispatch a stored
+    // selection against the host placeholder while the original window is returning.
+    private suspend fun captureAfterReturn(expected: ObservationSnapshot?): ObservationSnapshot? {
+        var screen = observationSource.captureWhenReady(selfPackageName)
+        for (attempt in 1..6) {
+            // During a task transition Android can expose the original window with
+            // a temporary title and clipped bounds. Retry reads, never the click.
+            if (screen != null && screen.packageName != selfPackageName &&
+                (expected == null || screen.packageName != expected.packageName ||
+                    screen.windowId != expected.windowId || expected.sameInteractiveScreen(screen))) break
+            if (!observationSource.isConnected()) return null
+            observationSource.awaitUiSettle(250)
+            screen = observationSource.captureWhenReady(selfPackageName)
+        }
+        return screen
+    }
+
     private suspend fun evaluateAndExecuteEnvelope(
         envelope: ActionEnvelope,
         planningObs: ObservationSnapshot,
         goal: TaskGoal,
         memory: TaskMemory,
-        myRevision: Long
+        myRevision: Long,
+        searching: Boolean = false
     ): Boolean {
         val remainingSteps = goal.maxSteps - memory.executedStepIds.size
         val remainingTimeMs = goal.maxExecutionTimeMs - currentActiveElapsedMs()
@@ -786,7 +818,8 @@ class TaskCoordinator(
                     "DENIED(${decision.errorCode.name})"
                 )
 
-                if (decision.errorCode == ProtocolErrorCode.SENSITIVE_SCREEN_BLOCKED ||
+                if (decision.errorCode == ProtocolErrorCode.UNSUPPORTED_ACTION ||
+                    decision.errorCode == ProtocolErrorCode.SENSITIVE_SCREEN_BLOCKED ||
                     decision.errorCode == ProtocolErrorCode.PACKAGE_NOT_ALLOWED
                 ) {
                     requestTakeoverInternal(
@@ -940,6 +973,10 @@ class TaskCoordinator(
                     "$actionLabel (failed)"
                 )
 
+                if (executionResult.errorCode == ProtocolErrorCode.UNSUPPORTED_ACTION) {
+                    requestTakeoverInternal(myRevision, executionResult.reason, planningObs)
+                    return false
+                }
                 if (envelope.action is AgentAction.SetText) {
                     val failures = memory.recordSetTextFailure()
                     if (failures >= MAX_SET_TEXT_FAILURES) {
@@ -1032,9 +1069,13 @@ class TaskCoordinator(
                         memory.recordProgress(sig, madeProgress = true)
                         if (envelope.action is AgentAction.SetText) {
                             memory.resetSetTextFailures()
-                            memory.expectedFinalText = envelope.action.text
-                            memory.readBackFinalText = verifyResult.readBackValue
-                            memory.updateLastVerifiedSummary("草稿已写入并回读核对：${SensitiveRedactor.redactText(verifyResult.readBackValue)}")
+                            if (searching) {
+                                memory.updateLastVerifiedSummary("已核对联系人搜索词。")
+                            } else {
+                                memory.expectedFinalText = envelope.action.text
+                                memory.readBackFinalText = verifyResult.readBackValue
+                                memory.updateLastVerifiedSummary("草稿已写入并回读核对：${SensitiveRedactor.redactText(verifyResult.readBackValue)}")
+                            }
                         } else if (envelope.action is AgentAction.OpenApp) {
                             memory.updateLastVerifiedSummary("已进入 ${afterObs.packageName}")
                         }
@@ -1104,7 +1145,7 @@ class TaskCoordinator(
 
                     is VerificationResult.Conflict -> {
                         memory.recordProgress(sig, madeProgress = false)
-                        memory.readBackFinalText = verifyResult.readBackValue
+                        if (!searching) memory.readBackFinalText = verifyResult.readBackValue
                         memory.recordReceipt(
                             ActionReceipt(
                                 stepId = envelope.stepId,
@@ -1205,7 +1246,7 @@ class TaskCoordinator(
                 publishStateLocked(
                     status = status,
                     stepLabel = "写入核对未通过（已达重试上限）",
-                    reason = "写入草稿连续 ${memory.setTextFailureCount} 次未通过回读核对：$detail",
+                    reason = "输入内容连续 ${memory.setTextFailureCount} 次未通过回读核对：$detail",
                     latestObservation = latestObservation
                 )
             }
@@ -1250,7 +1291,7 @@ class TaskCoordinator(
                     reason = reason,
                     takeoverPrompt = TakeoverPrompt(
                         reason = reason,
-                        suggestedUserAction = "请手动处理当前界面后点击“继续执行”重新读屏。"
+                        suggestedUserAction = "处理好当前页面后，点“继续任务”。"
                     ),
                     latestObservation = latestObservation
                 )
@@ -1431,7 +1472,7 @@ class TaskCoordinator(
             pendingChoice = pendingChoice,
             pendingConfirmation = pendingConfirmation,
             takeoverPrompt = takeoverPrompt,
-            latestObservation = latestObservation,
+            latestObservation = latestObservation.takeIf { status.active },
             latestScreenshotStatus = screenshotStatus
         )
     }

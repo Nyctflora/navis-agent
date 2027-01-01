@@ -21,6 +21,8 @@ import dev.navis.agent.policy.PolicyEngine
 import dev.navis.agent.protocol.ActionEnvelope
 import dev.navis.agent.protocol.AgentAction
 import dev.navis.agent.providers.InstalledAppInfo
+import dev.navis.agent.providers.AppScope
+import dev.navis.agent.planner.AppLaunch
 import dev.navis.agent.screen.ScreenCaptureResult
 import dev.navis.agent.screen.ScreenSource
 import kotlinx.coroutines.runBlocking
@@ -241,8 +243,81 @@ class V04OfflineEdgeModelTest {
         assertTrue("Expected TestDevice in summary: ${snap.stopOrCompletionReason}", snap.stopOrCompletionReason.contains("TestDevice"))
         assertEquals(0L, dTx)
         assertEquals(0L, dRx)
-        assertTrue(mgr.state.value.inferenceCount >= 3)
+        // 首步按应用名直达，只有页面导航和读取信息需要两次模型推理。
+        assertEquals(2, mgr.state.value.inferenceCount)
 
+    }
+
+    private val weather = InstalledAppInfo("com.miui.weather2", "天气")
+    private val wechat = InstalledAppInfo("com.tencent.mm", "WeChat")
+    private val books = InstalledAppInfo("com.tencent.weread", "微信读书")
+
+    private fun launchInput(text: String, apps: List<InstalledAppInfo>): PlannerInput {
+        val screen = ObservationSnapshot("home", 0L, "dev.navis.agent", windowId = 1,
+            displayWidth = 900, displayHeight = 2000, nodes = emptyList())
+        return PlannerInput(TaskGoal("open", "Open", text, apps.map { it.packageName }.toSet()),
+            screen, emptyMap(), emptyMap(), emptyList(), 8, 20_000)
+    }
+
+    @Test
+    fun explicitNameNeverFallsThroughToWeather() = runBlocking {
+        val installed = listOf(weather, books, wechat)
+        val planner = LocalEdgePlanner(createManager()) { installed }
+        val limited = launchInput("打开微信", listOf(weather, books))
+        val denied = planner.proposeNext(limited) as PlannerOutput.RequestTakeover
+        assertTrue(denied.reason.contains("允许范围"))
+        val missing = LocalEdgePlanner(createManager()) { listOf(weather, books) }
+        for (text in listOf("打开微信", "请帮我打开微信，进入通讯录", "打开微信克隆版", "打开一个没有安装的应用")) {
+            val output = missing.proposeNext(launchInput(text, listOf(weather, books)))
+            assertTrue(text, output is PlannerOutput.RequestTakeover)
+        }
+    }
+
+    @Test
+    fun exactNamesBeatPrefixesAndVerifyTheForegroundPackage() = runBlocking {
+        val installed = listOf(weather, books, wechat, InstalledAppInfo("com.tencent.wework", "企业微信")) +
+            List(200) { InstalledAppInfo("sample.app$it", "应用$it") }
+        val planner = LocalEdgePlanner(createManager()) { installed.reversed() }
+        for ((command, target) in listOf("打开微信" to wechat, "请帮我打开 微信 App。" to wechat,
+            "启动 WeChat" to wechat, "请帮我把微信打开" to wechat, "Open WeChat" to wechat, "打开微信读书" to books,
+            "打开企业微信" to installed[3], "打开应用195" to installed[199])) {
+            val input = launchInput(command, installed)
+            val open = planner.proposeNext(input) as PlannerOutput.ProposeAction
+            assertEquals(command, AgentAction.OpenApp(target.packageName), open.action)
+            val other = input.observation.copy(packageName = weather.packageName)
+            assertTrue(planner.proposeNext(input.copy(observation = other)) !is PlannerOutput.CompleteCandidate)
+            val foreground = other.copy(packageName = target.packageName)
+            assertTrue(planner.proposeNext(input.copy(observation = foreground)) is PlannerOutput.CompleteCandidate)
+        }
+    }
+
+    @Test
+    fun sameNamedAppsRequireTheChosenPackageEvenIfTheListChangesOrder() = runBlocking {
+        val one = InstalledAppInfo("demo.first", "笔记")
+        val two = InstalledAppInfo("demo.second", "笔记")
+        val input = launchInput("打开笔记", listOf(one, two, weather))
+        val planner = LocalEdgePlanner(createManager()) { listOf(one, two, weather) }
+        val ask = planner.proposeNext(input) as PlannerOutput.AskUser
+        val answer = ask.options.single { it.contains(two.packageName) }
+        val anotherOrder = LocalEdgePlanner(createManager()) { listOf(two, weather, one) }
+        val choice = input.copy(userSelections = mapOf(ask.selectionKey to answer))
+        val proposal = anotherOrder.proposeNext(choice) as PlannerOutput.ProposeAction
+        assertEquals(AgentAction.OpenApp(two.packageName), proposal.action)
+        val removed = LocalEdgePlanner(createManager()) { listOf(one, weather) }
+        assertTrue(removed.proposeNext(choice) is PlannerOutput.RequestTakeover)
+    }
+
+    @Test
+    fun allModeTracksNewInstallsWhileManualScopeStaysLimited() {
+        val initial = listOf(weather, books)
+        val current = initial + wechat
+        val all = AppScope().withApps(initial, null).withApps(current, null)
+        assertEquals(current.map { it.packageName }.toSet(), all.selected)
+        val manual = AppScope().withApps(initial, setOf(books.packageName)).withApps(current, null)
+        assertEquals(setOf(books.packageName), manual.selected)
+        assertTrue(AppScope().withApps(current, emptySet()).selected.isEmpty())
+        val allowed = AppLaunch.relevant(launchInput("打开微信", current), current)
+        assertEquals(setOf(wechat.packageName), allowed)
     }
 
     @Test

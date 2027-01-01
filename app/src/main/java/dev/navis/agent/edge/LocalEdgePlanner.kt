@@ -2,6 +2,7 @@ package dev.navis.agent.edge
 
 import dev.navis.agent.perception.UiNode
 import dev.navis.agent.planner.AgentMode
+import dev.navis.agent.planner.AppLaunch
 import dev.navis.agent.planner.ExtractedField
 import dev.navis.agent.planner.Planner
 import dev.navis.agent.planner.PlannerInput
@@ -24,14 +25,12 @@ class LocalEdgePlanner(
     companion object {
         private const val AMBIGUITY_MARGIN = 0.08f
         private const val MIN_NODE_CONFIDENCE = 0.30f
-        private val directNavigation = Regex(
-            """^(?:请|帮我)?(?:打开|启动)\s*([^，,。;；\s]{1,24}?)(?:[，,\s]*(?:进入|切换到|切到|前往)\s*([^，,。;；\s]{2,20}?))?[。！!]?$"""
-        )
     }
 
     override suspend fun proposeNext(input: PlannerInput): PlannerOutput {
-        val authorizedApps = installedAppsProvider().filter { it.packageName in input.goal.allowedPackages }
-        directStep(input, authorizedApps)?.let { return it }
+        val installed = installedAppsProvider()
+        val authorizedApps = installed.filter { it.packageName in input.goal.allowedPackages }
+        AppLaunch.resolve(input, installed) { target -> directStep(input, authorizedApps, target) }?.let { return it }
         if (!modelManager.backend.isLoaded) {
             val loadCode = modelManager.ensureBundledModelLoaded()
             if (loadCode != EdgeLoadCode.OK) {
@@ -92,10 +91,10 @@ class LocalEdgePlanner(
 
         return when (bestActionIdx) {
             0 -> { // OPEN_APP
-                if (bundle.candidateApps.isEmpty() || appLogits == null) {
+                if (bundle.candidateApps.size != 1 || appLogits == null) {
                     PlannerOutput.RequestTakeover(
-                        reason = "未找到可打开的应用。",
-                        suggestedUserAction = "请在任务页选择允许操作的应用。"
+                        reason = "无法确定要打开哪个应用。",
+                        suggestedUserAction = "请使用完整的应用名，或手动打开目标应用。"
                     )
                 } else {
                     val appProbs = softmax(appLogits)
@@ -266,24 +265,10 @@ class LocalEdgePlanner(
     }
 
     /** 明确的“打开应用，进入栏目”可按名称直达。模糊目标仍由模型判断，所有点击都经策略层复核。 */
-    private fun directStep(input: PlannerInput, apps: List<InstalledAppInfo>): PlannerOutput? {
-        val match = directNavigation.matchEntire(input.goal.instruction.trim()) ?: return null
-        val (name, destination) = match.destructured
-        val app = apps.singleOrNull { it.label == name } ?: return null
-        if (destination.isNotBlank()) {
-            // 包含读取、写入或跨应用目标的复合指令必须交给完整规划器，不能提前报完成。
-            val goal = EdgeFeatureExtractor.parseGoal(input.goal.instruction, apps)
-            if (goal.targetNavQuery != destination || goal.requiresReadInfo || goal.requiresWriteText ||
-                goal.secondaryAppHint != null) return null
-        }
+    private fun directStep(input: PlannerInput, apps: List<InstalledAppInfo>, destination: String): PlannerOutput? {
+        val goal = EdgeFeatureExtractor.parseGoal(input.goal.instruction, apps)
+        if (goal.targetNavQuery != destination || goal.requiresReadInfo || goal.requiresWriteText) return null
         val screen = input.observation
-        if (screen.packageName != app.packageName) {
-            if (input.historySummary.any { it.packageName == app.packageName }) return null
-            return PlannerOutput.ProposeAction(
-                AgentAction.OpenApp(app.packageName), ActionExpectation.WindowPackage(app.packageName), "打开$name"
-            )
-        }
-        if (destination.isBlank()) return PlannerOutput.CompleteCandidate("已打开“$name”。", emptyMap())
         val targets = screen.nodes.filter { node ->
             node.isVisibleToUser && node.isEnabled && !node.isPassword && node.bounds.isValid &&
                 node.displayLabel.trim() == destination

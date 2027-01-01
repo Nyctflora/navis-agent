@@ -39,20 +39,4 @@ object InstalledAppResolver {
         return byPackage.values.sortedBy { it.label.lowercase() }
     }
 
-    /** 推荐范围只含常用工具，其他应用由用户手动添加。 */
-    fun defaultSuggestedPackages(installed: List<InstalledAppInfo>): Set<String> {
-        val preferred = setOf(
-            "com.miui.calculator",
-            "com.android.calculator2",
-            "com.google.android.calculator",
-            "com.android.deskclock",
-            "com.google.android.deskclock",
-            "com.android.settings",
-            "com.miui.notes",
-            "com.android.calendar",
-            "com.miui.weather2",
-            "com.miui.compass"
-        )
-        return installed.map { it.packageName }.filter { it in preferred }.toSet()
-    }
 }

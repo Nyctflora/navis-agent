@@ -21,6 +21,8 @@ import dev.navis.agent.policy.PolicyEngine
 import dev.navis.agent.providers.CloudCallResult
 import dev.navis.agent.providers.CloudLlmClient
 import dev.navis.agent.providers.AppDirectory
+import dev.navis.agent.planner.AppLaunch
+import kotlinx.coroutines.channels.Channel
 import dev.navis.agent.providers.ModelConfigRepository
 import dev.navis.agent.providers.OkHttpCloudLlmClient
 import dev.navis.agent.realtime.AndroidDuplexAudioEngine
@@ -162,11 +164,17 @@ class NavisRuntime private constructor(
     }
 
     /** 首页与悬浮窗共用启动检查，悬浮任务默认禁止提交。 */
-    fun startInstruction(text: String, offline: Boolean, allowSubmit: Boolean = false): Boolean {
+    fun startInstruction(
+        text: String, offline: Boolean, allowSubmit: Boolean = false, onError: (String) -> Unit = {}
+    ): Boolean {
         val scope = directory.state.value
         val instruction = text.trim()
         if (instruction.isBlank() || !scope.loaded || scope.selected.isEmpty() ||
             !observationSource.isConnected() || coordinator.state.value.status.active) return false
+        AppLaunch.issue(instruction, scope)?.let {
+            onError(it)
+            return false
+        }
         if (!offline) {
             val config = modelConfigRepo.config.value
             if (!config.isPlannerConfigured || !config.allowSendTree) return false
@@ -214,7 +222,9 @@ class NavisRuntime private constructor(
         )
     }
 
-    val directory = AppDirectory(appContext)
+    val directory = AppDirectory(appContext, runtimeScope)
+    // 从悬浮控制条回到应用时，即使原来停在二级设置页，也直接显示任务。
+    internal val taskPageRequests = Channel<Unit>(Channel.CONFLATED)
     val updates by lazy { AppUpdates(appContext, runtimeScope) }
 
     fun createCloudPlanner(): CloudMultiModelPlanner {

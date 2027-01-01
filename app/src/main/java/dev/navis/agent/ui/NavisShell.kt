@@ -2,6 +2,18 @@ package dev.navis.agent.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.navis.agent.service.NavisAccessibilityService
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -79,6 +91,9 @@ internal fun NavisShell(runtime: NavisRuntime) {
         snapshotFlow { pager.currentPage }.collect { focus.clearFocus() }
     }
     BackHandler(stack.isNotEmpty() || tab != Route.Tasks) { back() }
+    LaunchedEffect(runtime.taskPageRequests) {
+        for (request in runtime.taskPageRequests) open(Route.Tasks)
+    }
     LaunchedEffect(runtime) {
         runtime.directory.load()
         runtime.coordinator.state.map { it.status.needsInput }.distinctUntilChanged().collect { waiting ->
@@ -86,6 +101,7 @@ internal fun NavisShell(runtime: NavisRuntime) {
         }
     }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
+        AmbientBackground()
         Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
                 if (!short || !WindowInsets.isImeVisible) {
@@ -101,8 +117,22 @@ internal fun NavisShell(runtime: NavisRuntime) {
                         Text(if (page == Route.Tasks) "Navis" else page.title, Modifier.weight(1f),
                             fontSize = if (stack.isEmpty()) 26.sp else 20.sp, letterSpacing = (-0.5).sp,
                             fontWeight = FontWeight.Bold)
+                        if (page == Route.Tasks) {
+                            val connected by NavisAccessibilityService.isConnectedFlow.collectAsStateWithLifecycle()
+                            Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable { open(Route.Access) }
+                                .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Dot(connected)
+                                Text(if (connected) "已连接" else "未连接", fontSize = 14.sp, maxLines = 1)
+                            }
+                        }
                         if (page == Route.Tasks || page == Route.Settings) {
-                            IconButton(onClick = { context.openRepository() }) { Glyph(R.drawable.ic_github, "GitHub", size = 24) }
+                            IconButton(onClick = { context.openRepository() }) {
+                                Box(Modifier.size(40.dp).background(colors.surface.copy(.74f), CircleShape),
+                                    contentAlignment = Alignment.Center) {
+                                    Glyph(R.drawable.ic_github, "GitHub", size = 22)
+                                }
+                            }
                         }
                     }
                 }
@@ -123,7 +153,7 @@ internal fun NavisShell(runtime: NavisRuntime) {
                             Route.Floating -> FloatingScreen(runtime, ::open)
                             Route.Tasks, Route.Live, Route.Settings -> Unit
                             Route.Scope -> ScopeScreen(runtime, ::back)
-                            Route.Result -> ResultScreen(runtime)
+                            Route.Result -> ResultScreen(runtime, ::back)
                             Route.Access -> AccessScreen()
                             Route.Cloud, Route.Vision, Route.Speech -> EndpointScreen(page, runtime)
                             Route.Offline -> OfflineScreen(runtime)
@@ -136,7 +166,9 @@ internal fun NavisShell(runtime: NavisRuntime) {
                         }
                     }
                 }
-                if (stack.isEmpty() && !WindowInsets.isImeVisible) TabBar(pager, ::open)
+                if (stack.isEmpty() && !WindowInsets.isImeVisible) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TabBar(pager, ::open) }
+                }
             }
         }
     }
@@ -145,15 +177,17 @@ internal fun NavisShell(runtime: NavisRuntime) {
 @Composable
 private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
     val choose by rememberUpdatedState(onSelect)
-    var scrubbing by remember { mutableStateOf(false) }
     Surface(
-        Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth(), shape = CircleShape,
-        color = colors.surface, shadowElevation = 2.dp
+        Modifier.padding(horizontal = 15.dp, vertical = 12.dp).widthIn(max = 308.dp).fillMaxWidth()
+            .shadow(12.dp, CircleShape, ambientColor = colors.primary.copy(.24f), spotColor = colors.onSurface.copy(.16f))
+            .border(1.dp, colors.surface.copy(.92f), CircleShape),
+        shape = CircleShape, color = colors.surface.copy(.9f)
     ) {
         BoxWithConstraints(Modifier.padding(5.dp).selectableGroup().pointerInput(pager) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 var target = pager.currentPage
+                var scrubbing = false
                 // 先判定滑动，再接管点击；快速划过时也要读取抬手位置，避免停在中间页。
                 try {
                     while (true) {
@@ -171,7 +205,6 @@ private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
                     }
                 } finally {
                     if (scrubbing) choose(tabs[target])
-                    scrubbing = false
                 }
             }
         }) {
@@ -179,19 +212,27 @@ private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
             // 指示器直接跟随分页偏移，松手与回弹沿用同一条动画曲线。
             Box(Modifier.offset {
                 IntOffset((width.toPx() * (pager.currentPage + pager.currentPageOffsetFraction)).roundToInt(), 0)
-            }.width(width).height(52.dp).background(colors.primaryContainer, CircleShape)
-                .prism(26.dp, scrubbing || pager.isScrollInProgress))
-            Row {
+            }.width(width).height(48.dp).background(colors.onSurface, CircleShape))
+            val selectedInk = colors.surface
+            // 移动中的胶囊只反色覆盖到的图标和文字，跨页拖动时不会出现白字贴白底。
+            Row(Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                drawContent()
+                val offset = width.toPx() * (pager.currentPage + pager.currentPageOffsetFraction)
+                drawRoundRect(selectedInk, Offset(offset, 0f), Size(width.toPx(), size.height),
+                    CornerRadius(size.height / 2f), blendMode = BlendMode.SrcAtop)
+            }) {
                 tabs.forEachIndexed { index, route ->
                     val active = pager.currentPage == index
-                    val tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant
+                    val tint = colors.onSurfaceVariant
                     Row(
-                        Modifier.weight(1f).height(52.dp).clip(CircleShape)
+                        Modifier.weight(1f).height(48.dp).clip(CircleShape)
                             .selectable(active, role = Role.Tab) { onSelect(route) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                     ) {
-                        Glyph(route.icon, tint = tint, size = 21)
+                        if (LocalDensity.current.fontScale < 1.35f || width > 97.dp) {
+                            Glyph(route.icon, tint = tint, size = 20)
+                        }
                         Text(route.title, color = tint, fontSize = 14.sp, maxLines = 1,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                     }

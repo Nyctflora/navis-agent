@@ -9,7 +9,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.navis.agent.R
-import dev.navis.agent.providers.FloatingStyle
 import dev.navis.agent.runtime.NavisRuntime
 import dev.navis.agent.service.NavisAccessibilityService
 import kotlin.math.roundToInt
@@ -25,12 +24,15 @@ internal fun FloatingScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
             Toggle("显示悬浮窗", R.drawable.ic_float, style.enabled) {
                 settings.save(style.copy(enabled = it))
             }
+            if (style.enabled) Toggle("空闲时自动收起", R.drawable.ic_right, style.autoHide) {
+                settings.save(style.copy(autoHide = it))
+            }
         }
         if (style.enabled && !connected) {
             Note("开启无障碍服务后即可使用悬浮窗。")
             PrimaryAction("前往权限管理") { open(Route.Access) }
-        } else {
-            Note("轻点输入任务，拖动可贴边停靠。")
+        } else if (style.enabled) {
+            Note("向屏幕外侧滑动收起，轻点边缘展开，向内拉出悬浮球。")
         }
         Spacer(Modifier.height(20.dp))
         Group {
@@ -44,7 +46,7 @@ internal fun FloatingScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
                 }
             }
         }
-        TextButton({ settings.save(FloatingStyle(enabled = style.enabled)) }, Modifier.align(Alignment.CenterHorizontally)) {
+        TextButton({ settings.save(style.copy(size = 56, opacity = 84)) }, Modifier.align(Alignment.CenterHorizontally)) {
             Text("恢复默认外观")
         }
     }

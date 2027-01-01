@@ -32,7 +32,9 @@ A newly opened activity can temporarily have no root window or a single empty la
 
 ## Local inference
 
-[EdgeFeatureExtractor](../app/src/main/java/dev/navis/agent/edge/EdgeFeatureExtractor.kt) builds a 64-dimensional context, up to 70 visible non-password node candidates and a list of allowed apps. The classifier chooses among eight actions. Only an open-app step needs the app ranker; only a click needs the node ranker. Missing or low-confidence output hands control back to the user.
+[AppLaunch](../app/src/main/java/dev/navis/agent/planner/AppLaunch.kt) resolves explicit requests locally for both planners. It compares full labels and known package aliases, checks scope, asks about duplicate labels and verifies the foreground package. A name outside the catalog or the authorized set stops the launch. The default scope follows launchable apps through package changes. Manual selections stay separate, including an explicitly empty selection. The remote prompt lists only relevant apps within scope.
+
+[EdgeFeatureExtractor](../app/src/main/java/dev/navis/agent/edge/EdgeFeatureExtractor.kt) builds a 64-dimensional context, up to 70 visible non-password node candidates and candidates bound to the requested app name. The classifier chooses among eight actions. Only an open-app step needs the app ranker; only a click needs the node ranker. Missing or low-confidence output hands control back to the user.
 
 The bundled `NAVISNN1` file contains nine layers with per-channel scales, FP32 biases and INT8 weights. A temporary file is renamed into place after extraction. The native loader checks the header, tensor shapes and payload checksum. The ARM64 library uses NEON; the JVM backend also permits host-side tests with the same weights.
 
@@ -42,9 +44,9 @@ The [NumPy trainer](../training/train_navis_nano.py) generates synthetic familie
 
 The three primary destinations share a horizontal pager. The selected indicator follows the drag offset. Screen-local input survives tab changes. Secondary routes use a separate back stack.
 
-The optional floating entry is a `TYPE_ACCESSIBILITY_OVERLAY` owned by the accessibility service. Its collapsed state does not take keyboard focus. The expanded panel supports an IME, rounded window blur where supported, a translucent gradient fallback, and a drag handle. Dock position uses a fraction of the usable screen height. Appearance and app scope are stored separately from the text draft. The service removes the window on disconnect and clears the draft on lock.
+The optional floating entry is a `TYPE_ACCESSIBILITY_OVERLAY` owned by the accessibility service. The bubble, narrow edge handle and task controls never take keyboard focus. The folded window is only 22 dp wide. It can be pulled out or tapped directly, with an optional idle timer on the bubble. The expanded panel supports an IME, rounded window blur where supported, a translucent gradient fallback, and a drag handle. Dock position uses a fraction of the usable screen height. Appearance and app scope are stored separately from the text draft. The service removes the window on disconnect and clears the draft on lock.
 
-The bottom bar accepts a tap or a continuous drag. The page and the pill share one fractional position, including the release point of a fast swipe. The colored contours use original Compose brushes; the animation reads its frame clock while drawing and stops when idle.
+The bottom bar accepts a tap or a continuous drag. The page and the pill share one fractional position, including the release point of a fast swipe. The ambient background uses cached radial brushes on a dedicated Compose drawing layer. Its color fields keep moving at rest, respect the system animation switch and pause when the activity is no longer visible.
 
 Interaction references: [FlClash navigation](https://github.com/chen08209/FlClash/blob/main/lib/pages/home.dart), [community discussion of color motion](https://www.reddit.com/r/GeminiAI/comments/1mcjsjk/), [Android UI walkthrough](https://www.androidauthority.com/gemini-neural-expressive-android-app-hands-on-3668985/) and [Android window blur support](https://source.android.com/docs/core/display/window-blurs).
 

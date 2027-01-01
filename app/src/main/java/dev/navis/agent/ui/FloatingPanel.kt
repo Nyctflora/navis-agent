@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -31,12 +32,25 @@ import dev.navis.agent.runtime.NavisRuntime
 /** 玻璃底色独立于控件，保证透明度最低时文字仍清晰。 */
 @Composable
 internal fun FloatingPanel(
-    runtime: NavisRuntime, style: FloatingStyle, status: TaskStatus, expanded: Boolean, blurred: Boolean,
-    draft: String, change: (String) -> Unit, toggle: () -> Unit, open: () -> Unit, submit: (Boolean) -> Unit
+    runtime: NavisRuntime, style: FloatingStyle, status: TaskStatus, expanded: Boolean,
+    tucked: Boolean, onRight: Boolean, blurred: Boolean,
+    draft: String, change: (String) -> Unit, toggle: () -> Unit, open: () -> Unit, submit: (Boolean, (String) -> Unit) -> Unit
 ) {
     val controls = status.active
     val dark = isSystemInDarkTheme()
     val opacity = style.opacity / 100f
+    if (tucked) {
+        val shape = if (onRight) RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
+            else RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
+        Box(Modifier.fillMaxWidth().height(style.size.coerceIn(54, 68).dp).clip(shape)
+            .background(if (controls) colors.primary else colors.onSurface.copy(.84f))
+            .clickable(onClickLabel = "展开悬浮窗", onClick = toggle), contentAlignment = Alignment.Center) {
+            Box(Modifier.rotate(if (onRight) 180f else 0f)) {
+                Glyph(R.drawable.ic_right, "展开悬浮窗", if (controls) colors.onPrimary else colors.surface, 19)
+            }
+        }
+        return
+    }
     val radius = if (expanded) 28.dp else 48.dp
     val tint = if (dark) Color(0xFF161527) else Color(0xFFF9FAFF)
     val tintAlpha = when {
@@ -62,6 +76,9 @@ internal fun FloatingPanel(
                 TextButton({ tasks.requestUserTakeover() }) { Text("接管") }
             }
             TextButton({ tasks.stop("任务已停止") }) { Text("停止", color = colors.error) }
+            IconButton(toggle) {
+                Box(Modifier.rotate(if (onRight) 0f else 180f)) { Glyph(R.drawable.ic_right, "收至侧边", size = 18) }
+            }
         }
         !expanded -> Box(glass.size(style.size.dp).clickable(onClickLabel = "打开悬浮输入框", onClick = toggle),
             contentAlignment = Alignment.Center) {
@@ -75,8 +92,9 @@ internal fun FloatingPanel(
             val focus = remember { FocusRequester() }
             val keyboard = LocalSoftwareKeyboardController.current
             val ready = scope.loaded && scope.selected.isNotEmpty()
+            var issue by remember(draft, scope.selected) { mutableStateOf("") }
             fun run() {
-                if (!ready) open() else if (draft.isNotBlank()) submit(offline)
+                if (!ready) open() else if (draft.isNotBlank()) submit(offline) { issue = it }
             }
             Column(glass.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
                 Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
@@ -97,6 +115,7 @@ internal fun FloatingPanel(
                         }
                     }
                 )
+                if (issue.isNotEmpty()) Box(Modifier.padding(horizontal = 8.dp)) { Note(issue, error = true) }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ if (canUseCloud) offline = !offline else open() }) {
                         Glyph(if (offline) R.drawable.ic_chip else R.drawable.ic_cloud, size = 18)
@@ -104,7 +123,7 @@ internal fun FloatingPanel(
                         Text(if (offline) "本机" else "云端")
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(toggle) { Glyph(R.drawable.ic_close, "收起", size = 20) }
+                    IconButton(toggle) { Glyph(R.drawable.ic_close, "收至侧边", size = 20) }
                     if (ready) {
                         FilledIconButton(::run, enabled = draft.isNotBlank()) {
                             Glyph(R.drawable.ic_arrow, "开始任务")

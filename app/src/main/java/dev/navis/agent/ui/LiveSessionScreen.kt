@@ -83,7 +83,7 @@ internal fun LiveSessionScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
                 PrimaryAction("设置对话服务", icon = R.drawable.ic_arrow) { open(Route.Speech) }
             } else {
                 Group {
-                    Line("允许操作的应用", R.drawable.ic_apps, "${apps.selected.size} 个", { open(Route.Scope) })
+                    Line("允许操作的应用", R.drawable.ic_apps, apps.description, { open(Route.Scope) })
                     Line("对话设置", R.drawable.ic_tune, action = { open(Route.Speech) })
                 }
                 Spacer(Modifier.height(24.dp))

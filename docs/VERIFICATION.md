@@ -1,4 +1,4 @@
-# Verifying Navis 1.0.0
+# Verifying Navis 1.1.0
 
 ## Build and tests
 
@@ -7,13 +7,13 @@
   :fixture-catalog:assembleDebug :fixture-draft:assembleDebug
 ```
 
-The local test run covered **37 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning (7), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
+The local test run covered **41 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning and launch resolution (11), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
 
 The signed package is built for ARM64, Android 11 or later. Android lint flags missing native x86-64 support for ChromeOS, which is outside the phone target. Verify APK Signature Scheme v3 and 16 KB alignment with the Android SDK:
 
 ```sh
-apksigner verify --verbose --print-certs Navis-1.0.0-arm64-v8a.apk
-zipalign -c -P 16 4 Navis-1.0.0-arm64-v8a.apk
+apksigner verify --verbose --print-certs Navis-1.1.0-arm64-v8a.apk
+zipalign -c -P 16 4 Navis-1.1.0-arm64-v8a.apk
 ```
 
 Release signer SHA-256: `cb09fb014df6e77a7b4dda9bdacb0f47a08e2d38c43507e943f16a6187bfb761`. The APK digest changes with each release; use the matching `SHA256SUMS` asset.
@@ -24,12 +24,22 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 
 | Case | What to check |
 | --- | --- |
-| Direct upgrade | Install the compatible 0.4.0 build first, then install the signed APK over it. The package UID and first installation time must stay the same. |
+| Direct upgrade | Install the 1.0.0 release first, then install the signed APK over it. The package UID and first installation time must stay the same. |
+| App targeting | With Weather and WeChat Books installed, try “打开微信” without WeChat, then install WeChat. Test both input surfaces, a restricted scope, and two test apps with the same label. Verify the foreground package and task result. |
+| Scope | Start with a fresh install, change the scope, then select **全选 → 完成**. Install and remove a test app while Navis is open. |
 | Navigation | Swipe the content, tap a tab, then drag across two tabs in both directions. Check the pill, title and visible page together. |
 | Local task | Allow Clock and Settings. Start on a different tab in Clock and enter “打开时钟，进入秒表”. Check the selected tab and task result. Repeat with “打开设置，进入电池”. |
-| Floating input | Change size and transparency, drag across the screen, expand the input, move it by its handle and submit a task. Check docking after reopening. |
+| Floating input | Change size and transparency, drag across the screen, expand the input, move it by its handle and submit a task. Swipe to tuck, drag inward to restore and tap the edge to expand. Check automatic docking and height restoration after opening and closing the keyboard on both sides. |
 | Layout | Check the light and dark themes, a 320 dp wide viewport at 1.35 font scale, and rotation. |
 | Update | From a lower version with the same production signer, check, download, grant installation permission, confirm in Android, and recheck the version. |
+
+### 1.1.0 results
+
+- **Direct upgrade:** installing the signed 1.1.0 APK (4,120,615 bytes) over 1.0.0 retained the application UID, first install time and a three-app custom scope. The installed file matched the signed artifact by SHA-256.
+- **Wrong application:** in 1.0.0, “打开微信” launched the Weather test package when WeChat was outside the selected scope. The signed 1.1.0 build displayed an in-place scope prompt and kept the text. After **全选 → 完成**, sending the same instruction opened WeChat 8.0.81 (`com.tencent.mm`, `WelcomeActivity`) with no active network. Navis recorded a completed task. No account was used.
+- **Cold start:** one run under ARM64 translation and concurrent screen recording hit an Android ANR in WeChat’s process service. After restarting the virtual device, a cold run was checked through to the visible login and registration screen. The package can be in the foreground before the welcome screen is ready; the Navis task duration measures the package check.
+- **Launch checks:** on a separate development build, removed WeChat while leaving Weather and WeChat Books installed. The floating input reported the missing app. Installing WeChat cleared the message without discarding the draft; sending it reached the same welcome screen. Two test apps with identical labels required a package-specific choice.
+- **Display and docking:** checked color transitions, both themes, navigation by swipe and by tab drag, opening a tucked handle, manual and idle folding, and restoring its height on both edges. The right handle returned to the same location on three successive keyboard cycles. The left handle also moved clear of the Android Settings search keyboard and returned after dismissal.
 
 ### Results for the signed 1.0.0 build
 
@@ -38,7 +48,7 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 - **After installation:** Android 15 disabled the accessibility service on the in-app path. We reviewed the [restricted setting](https://support.google.com/android/answer/12623953) in App info and enabled the service again through Android's accessibility settings. After a cold boot the shortcut retained its size, transparency and position. With Wi-Fi and cellular data disabled, we entered “打开设置” using the Pinyin keyboard and verified that Settings opened.
 - **Offline navigation:** Clock reached Stopwatch from the clock tab. A separate task submitted from the floating panel reached the Battery page in Settings. Both destinations were checked against the task result.
 
-## Performance and size
+## Historical measurements: 1.0.0 vs 0.4.0
 
 The comparison is against the local 0.4.0 source snapshot. On a Windows x64 host running JDK 21, the median feature-building time per observation fell from **0.952 ms to 0.576 ms** (39.5% lower). This measures the JVM feature extractor only. It excludes device input, accessibility polling, native inference, provider calls and app launch time.
 

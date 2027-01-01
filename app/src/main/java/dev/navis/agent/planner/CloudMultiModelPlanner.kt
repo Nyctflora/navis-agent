@@ -104,6 +104,8 @@ class CloudMultiModelPlanner(
             taskRequestCount.set(0)
         }
 
+        val installed = installedAppsProvider()
+        AppLaunch.resolve(input, installed)?.let { return it }
         val config = configProvider()
         if (!config.allowSendTree) {
             val msg = "已关闭脱敏界面文字发送，云端规划已暂停。"
@@ -180,7 +182,7 @@ class CloudMultiModelPlanner(
         if (configProvider() != config) {
             return PlannerOutput.RequestTakeover("模型或数据权限已变更。", "请核对后点“继续任务”。")
         }
-        val userPrompt = buildUserPrompt(input, visionSupplement)
+        val userPrompt = buildUserPrompt(input, visionSupplement, installed)
         taskRequestCount.incrementAndGet()
 
         val callResult = llmClient.completeChatJson(
@@ -229,7 +231,13 @@ class CloudMultiModelPlanner(
                     skippedVision = skippedVision
                 )
                 when (val parsed = CloudResponseParser.parse(callResult.content, input.observation)) {
-                    is CloudParseOutcome.Parsed -> parsed.output
+                    is CloudParseOutcome.Parsed -> {
+                        val output = parsed.output
+                        val launch = (output as? PlannerOutput.ProposeAction)?.action as? dev.navis.agent.protocol.AgentAction.OpenApp
+                        if (launch != null && launch.packageName !in AppLaunch.relevant(input, installedAppsProvider())) {
+                            PlannerOutput.RequestTakeover("无法核对目标应用。", "请明确要打开的应用名称。")
+                        } else output
+                    }
                     is CloudParseOutcome.Invalid -> {
                         if (allowFormatRepairRetry && taskRequestCount.get() < config.maxRequestsPerTask) {
                             taskRequestCount.incrementAndGet()
@@ -265,9 +273,9 @@ class CloudMultiModelPlanner(
         }
     }
 
-    private fun buildUserPrompt(input: PlannerInput, visionSupplement: String?): String {
-        val installedByPkg = installedAppsProvider().associateBy { it.packageName }
-        val allowedAppsDesc = input.goal.allowedPackages.sorted().joinToString("\n") { pkg ->
+    private fun buildUserPrompt(input: PlannerInput, visionSupplement: String?, installed: List<InstalledAppInfo>): String {
+        val installedByPkg = installed.associateBy { it.packageName }
+        val allowedAppsDesc = AppLaunch.relevant(input, installed).sorted().joinToString("\n") { pkg ->
             val label = installedByPkg[pkg]?.label ?: pkg.substringAfterLast('.')
             "- $label: $pkg"
         }

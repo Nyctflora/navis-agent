@@ -65,7 +65,7 @@ internal fun ActiveTask(coordinator: TaskCoordinator, state: TaskRunSnapshot, co
 }
 
 @Composable
-internal fun ResultScreen(runtime: NavisRuntime) {
+internal fun ResultScreen(runtime: NavisRuntime, back: () -> Unit) {
     val state by runtime.coordinator.state.collectAsStateWithLifecycle()
     Page {
         if (state.taskId.isBlank()) {
@@ -85,7 +85,10 @@ internal fun ResultScreen(runtime: NavisRuntime) {
                 }
             }
         }
-        if (!state.status.active) TextButton({ runtime.coordinator.resetToIdle() }, Modifier.fillMaxWidth()) {
+        if (!state.status.active) TextButton({
+            runtime.coordinator.resetToIdle()
+            back()
+        }, Modifier.fillMaxWidth()) {
             Text("清除本次记录")
         }
     }

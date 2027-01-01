@@ -53,7 +53,7 @@ internal fun Page(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun Group(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = colors.surface) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = colors.surface.copy(.84f)) {
         Column(content = content)
     }
 }

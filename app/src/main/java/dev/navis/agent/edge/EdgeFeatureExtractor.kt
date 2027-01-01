@@ -132,17 +132,25 @@ object EdgeFeatureExtractor {
         val raw = instruction.trim()
         val lower = raw.lowercase()
 
-        // 按指令中的出现顺序识别已授权应用。
+        // 同一位置优先取完整长名称，避免把“微信读书”拆成两个目标。
         val mentionedApps = allowedApps.mapNotNull { app ->
             val shortLabel = app.label.replace("Navis", "").replace("测试", "").trim()
             val posFull = lower.indexOf(app.label.lowercase()).takeIf { it >= 0 }
             val posShort = if (shortLabel.length >= 2) lower.indexOf(shortLabel.lowercase()).takeIf { it >= 0 } else null
             val pos = listOfNotNull(posFull, posShort).minOrNull()
             pos?.let { it to app.label }
-        }.sortedBy { it.first }.map { it.second }.distinct()
+        }.sortedWith(compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length })
+        val hints = buildList {
+            var end = 0
+            for ((pos, label) in mentionedApps) {
+                if (pos < end) continue
+                add(label)
+                end = pos + label.length
+            }
+        }.distinct()
 
-        val primaryApp = mentionedApps.firstOrNull()
-        val secondaryApp = mentionedApps.getOrNull(1)
+        val primaryApp = hints.firstOrNull()
+        val secondaryApp = hints.getOrNull(1)
 
         val requiresWrite = listOf("写进", "写入", "填入", "输入到", "记录到", "保存到草稿", "草稿").any { raw.contains(it) }
         val requiresRead = listOf("查看", "告诉我", "查一下", "读取", "找到", "时间和地点", "名称", "版本", "电量").any { raw.contains(it) }
@@ -204,11 +212,7 @@ object EdgeFeatureExtractor {
         val fgAppInfo = authorizedApps.firstOrNull { it.packageName == obs.packageName }
         val isTargetAppMatched = !isHostShell && (
             activeAppHint == null ||
-                (fgAppInfo != null && (
-                    fgAppInfo.label.equals(activeAppHint, ignoreCase = true) ||
-                        fgAppInfo.label.contains(activeAppHint, ignoreCase = true) ||
-                        activeAppHint.contains(fgAppInfo.label.replace("Navis", "").replace("测试", "").trim(), ignoreCase = true)
-                    ))
+                fgAppInfo?.label.equals(activeAppHint, ignoreCase = true)
             )
 
         val needsSecondAppSwitch = hasExtracted && parsed.secondaryAppHint != null && !isTargetAppMatched
@@ -347,8 +351,10 @@ object EdgeFeatureExtractor {
         val sg = subgoalForApp.lowercase()
         val sgChars = characters(sg)
         val sgHash = hashNgrams(sg, 64)
-        val appFlat = FloatArray(authorizedApps.size * D_APP)
-        authorizedApps.forEachIndexed { idx, app ->
+        // 无明确名称时不构建候选，避免无关联应用因相对分数最高而被启动。
+        val candidates = authorizedApps.filter { it.label.equals(activeAppHint, ignoreCase = true) }
+        val appFlat = FloatArray(candidates.size * D_APP)
+        candidates.forEachIndexed { idx, app ->
             val av = FloatArray(D_APP)
             val lbl = app.label.lowercase()
             val shortLbl = app.label.replace("Navis", "").replace("测试", "").trim().lowercase()
@@ -418,7 +424,7 @@ object EdgeFeatureExtractor {
             ctxVector = ctx,
             candidateNodes = visibleNodes,
             nodeMatrixFlat = nodeFlat,
-            candidateApps = authorizedApps,
+            candidateApps = candidates,
             appMatrixFlat = appFlat,
             exactMatchingNodes = exactMatches,
             extractedVisibleFact = visibleFact,

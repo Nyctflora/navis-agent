@@ -24,11 +24,12 @@ internal fun SettingsScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
     val floating by runtime.floating.style.collectAsStateWithLifecycle()
     Page {
         Group {
-            Line("本机模型", R.drawable.ic_chip, "Navis Nano", { open(Route.Offline) })
-            Line("云端模型", R.drawable.ic_cloud, if (config.isPlannerConfigured) config.plannerModel else "未配置",
+            Line("规划大模型", R.drawable.ic_cloud, if (config.isPlannerConfigured) config.plannerModel else "未配置",
                 { open(Route.Cloud) })
             Line("图像识别", R.drawable.ic_vision, if (config.isVisionConfigured && config.allowSendVision) "已开启" else "关闭",
                 { open(Route.Vision) })
+            Line("录音转文字", R.drawable.ic_mic, if (config.isTranscriptionConfigured) "已配置" else "未配置",
+                { open(Route.Transcription) })
             Line("实时对话", R.drawable.ic_voice, if (config.isRealtimeConfigured) "已配置" else "未配置",
                 { open(Route.Speech) })
         }

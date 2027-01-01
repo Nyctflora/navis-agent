@@ -33,7 +33,11 @@ data class CloudModelConfig(
     val realtimeKeyHint: String = "",
     val hasRealtimeKey: Boolean = false,
     val allowRealtimeMic: Boolean = true,
-    val allowRealtimeScreen: Boolean = false
+    val allowRealtimeScreen: Boolean = false,
+    val transcriptionUrl: String = DEFAULT_TRANSCRIPTION_URL,
+    val transcriptionModel: String = DEFAULT_TRANSCRIPTION_MODEL,
+    val hasTranscriptionKey: Boolean = false,
+    val revision: Long = 0
 ) {
     val plannerEndpoint: EndpointSpec
         get() = EndpointSpec(plannerBaseUrl.trim().trimEnd('/'), plannerModel.trim())
@@ -47,12 +51,17 @@ data class CloudModelConfig(
     val isVisionConfigured: Boolean
         get() = visionEnabled && visionBaseUrl.isNotBlank() && visionModel.isNotBlank() && hasVisionKey
 
+    val isTranscriptionConfigured: Boolean
+        get() = transcriptionUrl.isNotBlank() && transcriptionModel.isNotBlank() && hasTranscriptionKey
+
     val isRealtimeConfigured: Boolean
         get() = realtimeWsUrl.isNotBlank() && hasRealtimeKey
 
     companion object {
         const val DEFAULT_PLANNER_BASE_URL = "https://api.deepseek.com/v1"
-        const val DEFAULT_PLANNER_MODEL = "deepseek-flash"
+        const val DEFAULT_PLANNER_MODEL = "deepseek-v4-pro"
+        const val DEFAULT_TRANSCRIPTION_URL = "https://api.openai.com/v1/audio/transcriptions"
+        const val DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
         const val DEFAULT_VISION_BASE_URL = "https://api.deepseek.com/v1"
         const val DEFAULT_VISION_MODEL = "deepseek-flash"
         const val DEFAULT_REALTIME_WS_URL = "wss://api.moss.cn/v1/realtime?model=moss-live-1.1"
@@ -82,6 +91,7 @@ class ModelConfigRepository(
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private var revision = 0L
     private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<CloudModelConfig> = _config.asStateFlow()
 
@@ -92,6 +102,9 @@ class ModelConfigRepository(
         private const val PREFS_NAME = "navis_model_config"
         const val KEY_PLANNER_SECRET = "planner_api_key"
         const val KEY_VISION_SECRET = "vision_api_key"
+        private const val KEY_TRANSCRIPTION_SECRET = "transcription_api_key"
+        private const val P_TRANSCRIPTION_URL = "transcription_url"
+        private const val P_TRANSCRIPTION_MODEL = "transcription_model"
         const val KEY_REALTIME_SECRET = "realtime_api_key"
 
         private const val P_PLANNER_URL = "planner_base_url"
@@ -113,6 +126,10 @@ class ModelConfigRepository(
     fun getPlannerApiKey(): String? = secretStore.getSecret(KEY_PLANNER_SECRET)
 
     fun getVisionApiKey(): String? = secretStore.getSecret(KEY_VISION_SECRET)
+
+    @Synchronized
+    fun transcriptionSecret(expected: CloudModelConfig): String? =
+        if (expected == config.value) secretStore.getSecret(KEY_TRANSCRIPTION_SECRET) else null
 
     fun getRealtimeApiKey(): String? = secretStore.getSecret(KEY_REALTIME_SECRET)
 
@@ -146,6 +163,9 @@ class ModelConfigRepository(
 
     fun saveVisionConfig(enabled: Boolean, baseUrl: String, modelName: String, newApiKey: String?) =
         saveEndpoint(P_VISION_URL, P_VISION_MODEL, KEY_VISION_SECRET, baseUrl, modelName, newApiKey, enabled)
+
+    fun saveTranscriptionConfig(url: String, model: String, apiKey: String?) =
+        saveEndpoint(P_TRANSCRIPTION_URL, P_TRANSCRIPTION_MODEL, KEY_TRANSCRIPTION_SECRET, url, model, apiKey)
 
     fun saveRealtimeConfig(wsUrl: String, voiceId: String, newApiKey: String?) =
         saveEndpoint(P_REALTIME_URL, P_REALTIME_VOICE, KEY_REALTIME_SECRET, wsUrl, voiceId, newApiKey)
@@ -232,6 +252,10 @@ class ModelConfigRepository(
 
     private fun loadConfig(): CloudModelConfig {
         return CloudModelConfig(
+            revision = ++revision,
+            transcriptionUrl = prefs.getString(P_TRANSCRIPTION_URL, null) ?: CloudModelConfig.DEFAULT_TRANSCRIPTION_URL,
+            transcriptionModel = prefs.getString(P_TRANSCRIPTION_MODEL, null) ?: CloudModelConfig.DEFAULT_TRANSCRIPTION_MODEL,
+            hasTranscriptionKey = secretStore.hasSecret(KEY_TRANSCRIPTION_SECRET),
             plannerBaseUrl = prefs.getString(P_PLANNER_URL, CloudModelConfig.DEFAULT_PLANNER_BASE_URL)
                 ?: CloudModelConfig.DEFAULT_PLANNER_BASE_URL,
             plannerModel = prefs.getString(P_PLANNER_MODEL, CloudModelConfig.DEFAULT_PLANNER_MODEL)

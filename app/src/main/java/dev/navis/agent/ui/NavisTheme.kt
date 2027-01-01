@@ -2,11 +2,13 @@ package dev.navis.agent.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -46,6 +48,9 @@ fun NavisTheme(content: @Composable () -> Unit) {
             small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
             large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(26.dp)
         ),
-        content = content
+        content = {
+            // A service overlay or translucent dialog has no parent Material Surface.
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
+        }
     )
 }

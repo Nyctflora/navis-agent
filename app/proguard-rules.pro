@@ -21,7 +21,3 @@
 -keepclasseswithmembers class dev.navis.agent.providers.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
-# Keep native JNI bindings for V0.4 ARM64 NEON INT8 edge engine
--keep class dev.navis.agent.edge.NavisEdgeNative {
-    *;
-}

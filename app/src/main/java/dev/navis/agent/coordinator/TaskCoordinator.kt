@@ -674,8 +674,7 @@ class TaskCoordinator(
                         )
 
                         // 派发前重新读屏，无法唯一重定位时重新规划。
-                        if (requiresLiveWindowFreshness(envelope.action) ||
-                            (proposal.navigationStep != null && envelope.action == AgentAction.Back)) {
+                        if (requiresLiveWindowFreshness(envelope.action)) {
                             val liveObs = observationSource.captureObservation(excludePackageName = selfPackageName)
                             if (!isRevisionActive(myRevision)) {
                                 recordLateDiscardIfStopped(memory)
@@ -897,6 +896,13 @@ class TaskCoordinator(
             return false
         }
 
+        val planner = synchronized(stateLock) {
+            if (!isRevisionActive(myRevision)) return false
+            activePlanner?.takeIf { it.isCurrent(goal) } ?: run {
+                requestUserTakeover("模型或应用范围已变更。", "请核对配置后继续任务。")
+                return false
+            }
+        }
         val actionLabel = ProtocolJson.actionTypeName(envelope.action)
         val targetHint = describeActionTarget(envelope.action, planningObs)
         updateRunningStepLabel(myRevision, "执行 $actionLabel$targetHint (${envelope.stepId})")
@@ -905,7 +911,7 @@ class TaskCoordinator(
         val execContext = ExecutionContext(
             allowSubmit = goal.allowSubmit,
             prohibitedKeywords = goal.prohibitedKeywords,
-            isStillActive = { isRevisionActive(myRevision) && !isStoppedFlag.get() }
+            isStillActive = { isRevisionActive(myRevision) && !isStoppedFlag.get() && planner.isCurrent(goal) }
         )
 
         val execStart = clockMs()
@@ -1344,7 +1350,8 @@ class TaskCoordinator(
         is AgentAction.Scroll,
         is AgentAction.ScrollToFind,
         is AgentAction.Tap,
-        is AgentAction.Swipe -> true
+        is AgentAction.Swipe,
+        AgentAction.Back -> true
         else -> false
     }
 
@@ -1366,7 +1373,8 @@ class TaskCoordinator(
             is AgentAction.Scroll -> SemanticNodeMatcher.relocate(planningObs, action.nodeId, liveObs) is LocateResult.Unique
             is AgentAction.ScrollToFind -> SemanticNodeMatcher.relocate(planningObs, action.containerNodeId, liveObs) is LocateResult.Unique
             is AgentAction.Tap,
-            is AgentAction.Swipe -> liveObs.screenFingerprint == planningObs.screenFingerprint
+            is AgentAction.Swipe,
+            AgentAction.Back -> liveObs.screenFingerprint == planningObs.screenFingerprint
             else -> true
         }
     }

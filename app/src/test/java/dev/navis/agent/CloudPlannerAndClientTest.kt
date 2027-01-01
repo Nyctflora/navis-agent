@@ -282,13 +282,20 @@ class CloudPlannerAndClientTest {
         assertEquals(2, plannerCalls)
         assertEquals(1, visionCalls)
 
+        val repeated = planner.proposeNext(
+            PlannerInput(goal, sparseCanvasObservation(), emptyMap(), emptyMap(), emptyList(), 18, 60_000L)
+        )
+        assertTrue(repeated is PlannerOutput.ProposeAction)
+        assertEquals(3, plannerCalls)
+        assertEquals(1, visionCalls)
+
         // 3. Disabling allowSendTree immediately stops cloud calls
         cfg = cfg.copy(allowSendTree = false)
         val out3 = planner.proposeNext(
             PlannerInput(goal, richObservation(), emptyMap(), emptyMap(), emptyList(), 18, 60_000L)
         )
         assertTrue(out3 is PlannerOutput.RequestTakeover)
-        assertEquals(2, plannerCalls)
+        assertEquals(3, plannerCalls)
 
         // 4. Exhausting request budget stops cloud calls
         cfg = cfg.copy(allowSendTree = true, maxRequestsPerTask = 3)
@@ -296,7 +303,15 @@ class CloudPlannerAndClientTest {
             PlannerInput(goal, richObservation(), emptyMap(), emptyMap(), emptyList(), 17, 60_000L)
         )
         assertTrue(out4 is PlannerOutput.RequestTakeover)
-        assertEquals(2, plannerCalls)
+        assertEquals(3, plannerCalls)
+    }
+
+    @Test
+    fun malformedNestedValuesNeverEscapeTheParser() {
+        for (reply in listOf("""{"decision":{}}""", """{"rationale":[],"action":{}}""",
+                """{"decision":"ACTION","action":{"type":[]}}""")) {
+            assertTrue(CloudResponseParser.parse(reply, richObservation()) is CloudParseOutcome.Invalid)
+        }
     }
 
     @Test

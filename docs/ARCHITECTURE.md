@@ -1,6 +1,6 @@
 # Runtime architecture
 
-Navis runs in one Android process. `NavisRuntime` owns the selected app directory, task coordinator, provider configuration and lazy instances of inference, networking, audio and updates. A Compose activity and an accessibility-service window observe that state independently.
+Navis runs in one Android process. `NavisRuntime` owns the selected app directory, task coordinator, provider configuration and lazy instances of networking, audio and updates. A Compose activity and an accessibility-service window observe that state independently.
 
 ## One task, one dispatch path
 
@@ -11,7 +11,7 @@ Task page / Floating input / Realtime task
                     |
               ObservationSource
                     |
-          Local or cloud planner
+          Large-model planner
                     |
              ActionEnvelope
                     |
@@ -28,25 +28,28 @@ Task page / Floating input / Realtime task
 - Policy checks include allowed packages, screen freshness, step identity, protected content and submission restrictions. A one-use confirmation is tied to the proposed action and page. A changed page requires another decision.
 - The executor uses accessibility actions first. Sensitive targets and ambiguous matches can stop execution. Verification compares the resulting page or field with the expected result.
 
-A newly opened activity can temporarily have no root window or a single empty layout. A bounded read waits for the actual contents before planning or checking the effect of an action. Interactive, protected and password windows bypass that wait. Navigation waits for the new page instead of tapping the old coordinates. For a custom key that ignores accessibility input, a bounded center tap requires two extra identical observations, no explicit navigation expectation, submit disabled and a fresh policy check. The local planner and feature extractor follow up to five ancestors from a label to its clickable row, stopping at a scrolling boundary.
+A newly opened activity can temporarily have no root window or a single empty layout. A bounded read waits for the actual contents before planning or checking the effect of an action. Interactive, protected and password windows bypass that wait. Navigation waits for the new page instead of tapping the old coordinates. For a custom key that ignores accessibility input, a bounded center tap requires two extra identical observations, no explicit navigation expectation, submit disabled and a fresh policy check. The navigation tool resolves a label to a clickable ancestor only within its row.
 
-## Local inference
+## Planning and execution
 
-[AppLaunch](../app/src/main/java/dev/navis/agent/planner/AppLaunch.kt) resolves explicit requests locally for both planners. It compares full labels and known package aliases, checks scope, asks about duplicate labels and verifies the foreground package. A name outside the catalog or the authorized set stops the launch. The default scope follows launchable apps through package changes. Manual selections stay separate, including an explicitly empty selection. The remote prompt lists only relevant apps within scope.
+One configured large-model endpoint makes planning decisions. A missing key, unavailable provider or revoked permission results in a handoff. A secondary vision endpoint is opt-in. There is no bundled inference engine.
 
-[ChatTarget](../app/src/main/java/dev/navis/agent/planner/ChatTarget.kt) handles explicit open-conversation requests before either model runs. The planner distinguishes search fields, contact rows, profile links and chat composers. Recognized first-run agreement prompts go directly to the user before any row matching. QQ's combined search results also contain group members, message previews and web links. Contact titles must appear under a contact heading or carry a contact badge on their own clickable row in the mixed Frequent section. After a matching query, a unique suffix of at least two characters may resolve to a full title. This binding lives in the current navigation attempt and never relaxes the final title check. It issues each navigation stage once per attempt. A fresh screen comparison guards each targeted action, and a second read verifies the application, title and input area. Ambiguous rows are bound to the screen the user saw. An unsupported action normally yields immediately. For a verified QQ contact whose row rejected a click with submission disabled, the coordinator first checks whether the conversation is already open. It may make one policy-checked touch only on the same unchanged screen and unique, unobstructed row. The Android executor checks window identity and covering windows at dispatch. Resuming clears only retry counters, preserving the task's step and time limits. Terminal task state releases the screen snapshot.
+- [DSH Go's Android runtime](https://github.com/ccch1mneyyy/dsh-Go/blob/main/docs/design/phone-runtime.md) separates tool selection from phone-side permissions and effects. Navis uses a narrow, typed Kotlin boundary in the existing process. It requires no guest OS or embedded server.
+- [miniDive's architecture](https://github.com/jusert/miniDive/blob/main/docs/ARCHITECTURE.md) separates observation and execution, and rejects work superseded by a new user intent. Navis keeps one planner, a task revision, a provider configuration revision and a live scope check. A changed context invalidates a reply before dispatch.
 
-[EdgeFeatureExtractor](../app/src/main/java/dev/navis/agent/edge/EdgeFeatureExtractor.kt) builds a 64-dimensional context, up to 70 visible non-password node candidates and candidates bound to the requested app name. The classifier chooses among eight actions. Only an open-app step needs the app ranker; only a click needs the node ranker. Missing or low-confidence output hands control back to the user.
+[AppLaunch](../app/src/main/java/dev/navis/agent/planner/AppLaunch.kt) binds explicit app names to installed packages. A missing, disallowed or ambiguous binding pauses the task before any external call. [NavigationProtocol](../app/src/main/java/dev/navis/agent/planner/NavigationProtocol.kt) asks the model for a single operation and package name. Only an exact match opens a bounded tool. For a recognized conversation request the contact stays on the phone. The tool verifies the full name, rejects ambiguous or unrelated search rows, and never writes to the conversation composer. A compound task returns to the general planner after its launch.
 
-The bundled `NAVISNN1` file contains nine layers with per-channel scales, FP32 biases and INT8 weights. A temporary file is renamed into place after extraction. The native loader checks the header, tensor shapes and payload checksum. The ARM64 library uses NEON; the JVM backend also permits host-side tests with the same weights.
+The general planner sends compressed interface text. A sparse or stalled page can trigger vision when the app is in scope, the page allows capture, and a request remains for planning. Only the last image digest and a short description are reused within a session, and only for identical pixels in the same window. No screen bitmap is retained by this cache.
 
-The [NumPy trainer](../training/train_navis_nano.py) generates synthetic families and overwrites both the model asset and evaluation report when run at the repository root. The [LoRA experiment](../training/train_lora_0_6b_colab.py) is independent and does not ship with the APK.
+## Voice notes
+
+A non-exported foreground dialog starts only from the microphone button or a long press. A single microphone owner excludes simultaneous realtime recording. PCM16 mono at 16 kHz is held in memory for up to 120 seconds. Leaving the foreground ends capture and playback. Saving explicitly writes a WAV through MediaStore; a failed write is discarded. The optional [transcription request](https://developers.openai.com/api/docs/guides/speech-to-text/) uploads one file only on demand through a dedicated endpoint and key. A result populates a reviewable draft, never an execution request.
 
 ## User interface
 
 The three primary destinations share a horizontal pager. The selected indicator follows the drag offset. Screen-local input survives tab changes. Secondary routes use a separate back stack.
 
-The optional floating entry is a `TYPE_ACCESSIBILITY_OVERLAY` owned by the accessibility service. The bubble, narrow edge handle and task controls never take keyboard focus. The folded window is only 22 dp wide. It can be pulled out or tapped directly, with an optional idle timer on the bubble. The expanded panel supports an IME, rounded window blur where supported, a translucent gradient fallback, and a drag handle. Dock position uses a fraction of the usable screen height. Appearance and app scope are stored separately from the text draft. The service removes the window on disconnect and clears the draft on lock.
+The optional floating entry is a `TYPE_ACCESSIBILITY_OVERLAY` owned by the accessibility service. The bubble, narrow edge handle and task controls never take keyboard focus. The folded window fits a half-disc plus a 6 dp grip. It can be pulled out or tapped directly, with an optional idle timer on the bubble. The expanded panel supports an IME, rounded window blur where supported, a translucent gradient fallback, and a drag handle. Dock position uses a fraction of the usable screen height. Appearance and app scope are stored separately from the text draft. The service removes the window on disconnect and clears the draft on lock.
 
 The bottom bar accepts a tap or a continuous drag. The page and the pill share one fractional position, including the release point of a fast swipe. The task screen uses the classic light and dark surfaces, an outlined input card and a separate start button.
 
@@ -54,7 +57,7 @@ Interaction references: [FlClash navigation](https://github.com/chen08209/FlClas
 
 ## Data boundaries
 
-- **Local task:** observation, ranking and verification are local. Checking for releases is a separate user action.
+- **Local tools:** observation, policy, contact matching and verification stay on the phone. Checking for releases is a separate user action.
 - **Cloud planning:** a compressed accessibility tree is sent to the configured endpoint after consent. Image sharing is controlled separately. Changing the endpoint invalidates the saved credential.
 - **Realtime:** microphone and screen projection use platform permissions and foreground service types. Screen projection requires a system consent flow. The transport is separate from task execution.
 - **Secrets:** endpoint keys are encrypted using Android Keystore-backed AES-GCM. Backups are disabled. The UI queries key presence without decrypting on every render.

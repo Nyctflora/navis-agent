@@ -4,13 +4,6 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import dev.navis.agent.coordinator.CoordinatorHooks
 import dev.navis.agent.coordinator.TaskCoordinator
-import dev.navis.agent.coordinator.TaskStatus
-import dev.navis.agent.edge.AndroidDeviceMemoryProvider
-import dev.navis.agent.edge.EdgeModelManager
-import dev.navis.agent.edge.JvmReferenceInt8Backend
-import dev.navis.agent.edge.LocalEdgePlanner
-import dev.navis.agent.edge.NativeArm64NeonBackend
-import dev.navis.agent.edge.NavisEdgeNative
 import dev.navis.agent.perception.ObservationSnapshot
 import dev.navis.agent.perception.ObservationSource
 import dev.navis.agent.planner.CloudMultiModelPlanner
@@ -38,11 +31,9 @@ import dev.navis.agent.service.AndroidScreenSource
 import dev.navis.agent.service.NavisAccessibilityService
 import dev.navis.agent.update.AppUpdates
 import dev.navis.agent.providers.FloatingPreferences
-import androidx.core.content.edit
 import dev.navis.agent.verifier.ResultVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -134,76 +125,39 @@ class NavisRuntime private constructor(
 
     private val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val edgePrefs by lazy { appContext.getSharedPreferences("edge", Context.MODE_PRIVATE) }
-
-    fun saveThreshold() = edgePrefs.edit {
-        putFloat("confidence", edgeModelManager.state.value.minConfidenceThreshold)
+    init {
+        // Retire only the exact asset extracted by earlier releases.
+        runtimeScope.launch {
+            val legacy = File(appContext.filesDir, "models/navis_nano_v1_int8.navisbin")
+            if (legacy.isFile) legacy.delete()
+        }
     }
 
-    val edgeModelManager: EdgeModelManager by lazy {
-        EdgeModelManager(
-            modelsDir = File(appContext.filesDir, "models"),
-            assetExtractor = { targetFile ->
-                runCatching {
-                    appContext.assets.open(EdgeModelManager.BUNDLED_ASSET_PATH).use { input ->
-                        // 完整写入后再替换，进程中断时保留上一个可用模型。
-                        val temp = File(targetFile.parentFile, targetFile.name + ".part")
-                        temp.outputStream().use { output -> input.copyTo(output) }
-                        check(temp.renameTo(targetFile))
-                    }
-                    true
-                }.getOrDefault(false)
-            },
-            backend = if (NavisEdgeNative.isNativeLibraryAvailable) {
-                NativeArm64NeonBackend()
-            } else {
-                JvmReferenceInt8Backend()
-            },
-            memoryProvider = AndroidDeviceMemoryProvider(appContext)
-        ).apply { setMinConfidenceThreshold(edgePrefs.getFloat("confidence", state.value.minConfidenceThreshold)) }
-    }
-
-    /** 首页与悬浮窗共用启动检查，悬浮任务默认禁止提交。 */
     fun startInstruction(
-        text: String, offline: Boolean, allowSubmit: Boolean = false, onError: (String) -> Unit = {}
+        text: String, allowSubmit: Boolean = false, onError: (String) -> Unit = {}
     ): Boolean {
         val scope = directory.state.value
         val instruction = text.trim()
-        if (instruction.isBlank() || !scope.loaded || scope.selected.isEmpty() ||
-            !observationSource.isConnected() || coordinator.state.value.status.active) return false
-        AppLaunch.issue(instruction, scope)?.let {
-            onError(it)
+        val config = modelConfigRepo.config.value
+        val issue = when {
+            instruction.isEmpty() -> "请先输入任务"
+            coordinator.state.value.status.active -> "请先结束当前任务"
+            !observationSource.isConnected() -> "请开启无障碍服务"
+            !scope.loaded || scope.selected.isEmpty() -> "请检查应用范围"
+            !config.isPlannerConfigured -> "请先配置规划大模型"
+            !config.allowSendTree -> "请允许发送界面文字"
+            else -> AppLaunch.issue(instruction, scope)
+        }
+        if (issue != null) {
+            onError(issue)
             return false
         }
-        if (!offline) {
-            val config = modelConfigRepo.config.value
-            if (!config.isPlannerConfigured || !config.allowSendTree) return false
-        }
-        val prefix = if (offline) "edge" else "cloud"
         val goal = TaskGoal(
-            taskId = "$prefix-${System.currentTimeMillis()}", title = instruction.take(28),
+            taskId = "cloud-${System.currentTimeMillis()}", title = instruction.take(28),
             instruction = instruction, allowedPackages = scope.selected, allowSubmit = allowSubmit
         )
-        if (offline) startOfflineEdgeTask(goal) else coordinator.startTask(goal, createCloudPlanner())
+        coordinator.startTask(goal, createCloudPlanner())
         return true
-    }
-
-    fun createEdgePlanner(): LocalEdgePlanner {
-        return LocalEdgePlanner(
-            modelManager = edgeModelManager,
-            installedAppsProvider = { directory.state.value.apps }
-        )
-    }
-
-    /** 按应用 UID 采样离线任务前后的流量，其他并发网络请求也会计入。 */
-    fun startOfflineEdgeTask(goal: TaskGoal): Job {
-        edgeModelManager.beginOfflineNetworkAudit()
-        val job = coordinator.startTask(goal, createEdgePlanner())
-        runtimeScope.launch {
-            job.join()
-            edgeModelManager.snapshotOfflineNetworkDelta()
-        }
-        return job
     }
 
     val liveCoordinator: LiveSessionCoordinator by lazy {
@@ -248,7 +202,8 @@ class NavisRuntime private constructor(
             llmClient = cloudLlmClient,
             screenSource = screenSource,
             installedAppsProvider = { directory.state.value.apps },
-            usageRecorder = recorder
+            usageRecorder = recorder,
+            currentScope = { directory.state.value.selected }
         )
     }
 

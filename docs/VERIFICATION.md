@@ -1,4 +1,4 @@
-# Verifying Navis 1.1.2
+# Verifying Navis 1.2.0
 
 ## Build and tests
 
@@ -7,13 +7,13 @@
   :fixture-catalog:assembleDebug :fixture-draft:assembleDebug
 ```
 
-The local test run covered **57 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning and launch resolution (12), chat navigation (15), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
+The **56 tests** cover coordination (12), policy and protocol (5), model clients (6), realtime behavior (5), scope and launch tools (8), chat navigation (15), voice clips (2) and releases (3). They use controlled provider responses. No commercial provider key is required to run them.
 
 The signed package is built for ARM64, Android 11 or later. Android lint flags missing native x86-64 support for ChromeOS, which is outside the phone target. Verify APK Signature Scheme v3 and 16 KB alignment with the Android SDK:
 
 ```sh
-apksigner verify --verbose --print-certs Navis-1.1.2-arm64-v8a.apk
-zipalign -c -P 16 4 Navis-1.1.2-arm64-v8a.apk
+apksigner verify --verbose --print-certs Navis-1.2.0-arm64-v8a.apk
+zipalign -c -P 16 4 Navis-1.2.0-arm64-v8a.apk
 ```
 
 Release signer SHA-256: `cb09fb014df6e77a7b4dda9bdacb0f47a08e2d38c43507e943f16a6187bfb761`. The APK digest changes with each release; use the matching `SHA256SUMS` asset.
@@ -29,10 +29,20 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 | Scope | Start with a fresh install, change the scope, then select **全选 → 完成**. Install and remove a test app while Navis is open. |
 | Chat navigation | Use a synthetic list with an exact match, a longer name, a message-history preview, a non-interactive label and multiple namesakes. Verify the selected conversation, untouched draft and zero sends. |
 | Navigation | Swipe the content, tap a tab, then drag across two tabs in both directions. Check the pill, title and visible page together. |
-| Local task | Allow Clock and Settings. Start on a different tab in Clock and enter “打开时钟，进入秒表”. Check the selected tab and task result. Repeat with “打开设置，进入电池”. |
+| Model gate | Disable the planning endpoint or revoke interface text permission. Check that the task stops. Configure a test endpoint and verify that a package mismatch stops before dispatch. |
+| Voice | Deny and grant microphone permission. Record and replay a short clip, export it, and verify the WAV using an independent decoder. Leave the activity during capture and check that the microphone is released. |
 | Floating input | Change size and transparency, drag across the screen, expand the input, move it by its handle and submit a task. Swipe to tuck, drag inward to restore and tap the edge to expand. Check automatic docking and height restoration after opening and closing the keyboard on both sides. |
 | Layout | Check the light and dark themes, a 320 dp wide viewport at 1.35 font scale, and rotation. |
 | Update | From a lower version with the same production signer, check, download, grant installation permission, confirm in Android, and recheck the version. |
+
+### 1.2.0 evidence
+
+- Signed in-place upgrades from 1.1.1 to 1.1.2 and then 1.2.0 preserved the application UID, original install time, service binding, all-app scope and submission guard. The signed ARM64 package is 3,067,724 bytes (25.85% smaller than 1.1.2). APK v3 verification, 16 KB alignment, package identity, version code 10200 and manifest digest checks passed. The only native library is AndroidX graphics path support.
+- A test-only HTTPS endpoint on loopback handled synthetic model responses in an isolated debug build. A long press on the folded disc opened the microphone dialog. Both left and right docking positions were exercised. Explicit transcription uploaded one WAV, displayed a preview, and returned a draft to the originating surface. Opening the target required a separate start action.
+- The synthetic conversation opened with its exact title, an existing draft intact and a send counter of zero. The provider saw one navigation call and no contact name. A reply substituting Weather for Settings stopped at zero dispatched steps. On retry the correct package opened Settings. Missing WeChat was rejected before planning.
+- On the signed build a fast drag in each direction moved the folded disc to the release side. Long-pressing it requested microphone permission, started capture and produced a separately decoded 2.816-second, 90,156-byte WAV. Android reported playback, and recording ended after stop. The prior 107% size and 26% transparency values survived the upgrade.
+- Recording worked without credentials. The independent decoder read 9.792 seconds of mono 16-bit PCM at 16 kHz from a 313,388-byte WAV in `Music/Navis`. Android's playback service reported a started media player. Backgrounding ended capture. Host audio input was disabled. Speech recognition quality and live provider latency were not measured.
+- The test provider, its certificate and the simulated conversation are external to the source tree. The regular build uses no test trust anchors. The private capture dialog blocks screen capture in release builds; the recording screenshot uses the debug UI and a synthetic task.
 
 ### 1.1.2 results
 

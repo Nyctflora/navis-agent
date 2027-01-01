@@ -79,6 +79,10 @@ class NavisAccessibilityService : AccessibilityService() {
         }
     }
 
+    internal fun finishRecording(token: String, transcript: String?) {
+        overlayManager?.finishRecording(token, transcript)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         overlayManager?.refresh()

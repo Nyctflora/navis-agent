@@ -11,7 +11,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.navis.agent.R
-import dev.navis.agent.edge.EdgeLoadCode
 import dev.navis.agent.runtime.NavisRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,25 +18,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** 三类服务共用一种编辑方式。切换服务地址时不可沿用原密钥。 */
+/** A server change requires credentials for the new destination. */
 @Composable
 internal fun EndpointScreen(route: Route, runtime: NavisRuntime) {
     val repo = runtime.modelConfigRepo
     val config by repo.config.collectAsStateWithLifecycle()
+    val transcription = route == Route.Transcription
     val live = route == Route.Speech
     val vision = route == Route.Vision
     val savedUrl = when {
+        transcription -> config.transcriptionUrl
         live -> config.realtimeWsUrl
         vision -> config.visionBaseUrl
         else -> config.plannerBaseUrl
     }
     val hasKey = when {
+        transcription -> config.hasTranscriptionKey
         live -> config.hasRealtimeKey
         vision -> config.hasVisionKey
         else -> config.hasPlannerKey
     }
     var address by rememberSaveable { mutableStateOf(savedUrl) }
     var name by rememberSaveable { mutableStateOf(when {
+        transcription -> config.transcriptionModel
         live -> config.realtimeVoiceId
         vision -> config.visionModel
         else -> config.plannerModel
@@ -66,6 +69,7 @@ internal fun EndpointScreen(route: Route, runtime: NavisRuntime) {
             try {
                 feedback = withContext(Dispatchers.IO) {
                     when {
+                        transcription -> repo.saveTranscriptionConfig(newAddress, model, key)
                         live -> {
                             repo.saveRealtimeConfig(newAddress, model, key)
                             repo.saveRealtimePermissions(mic, share)
@@ -79,7 +83,7 @@ internal fun EndpointScreen(route: Route, runtime: NavisRuntime) {
                         else -> repo.savePlannerConfig(newAddress, model, key)
                     }
                     when {
-                        !probe -> "已保存"
+                        !probe || transcription -> "已保存"
                         live -> runtime.probeRealtimeEndpoint()
                         vision -> runtime.probeVisionEndpoint()
                         else -> runtime.probePlannerEndpoint()
@@ -120,40 +124,12 @@ internal fun EndpointScreen(route: Route, runtime: NavisRuntime) {
                 } else Toggle("发送截图识别", R.drawable.ic_vision, enabled) { enabled = it }
             }
             if (vision) Note("仅在界面文字不足时，向图像模型发送当前截图。")
-        } else Note("云端规划会将任务指令和脱敏后的界面文字发送给所选服务。")
+        } else if (transcription) {
+            Note("填写完整的转写地址。仅点「转文字」时发送这段录音，转写结果会填入任务草稿。")
+        } else Note("规划时会发送任务指令和必要的界面文字。")
         Spacer(Modifier.height(22.dp))
         PrimaryAction("保存", canSave && !busy) { save(false) }
-        TextButton({ save(true) }, Modifier.fillMaxWidth(), enabled = canSave && !busy) { Text("保存并测试连接") }
+        if (!transcription) TextButton({ save(true) }, Modifier.fillMaxWidth(), enabled = canSave && !busy) { Text("保存并测试连接") }
         Note(feedback)
-    }
-}
-
-@Composable
-internal fun OfflineScreen(runtime: NavisRuntime) {
-    val manager = runtime.edgeModelManager
-    val model by manager.state.collectAsStateWithLifecycle()
-    val state by runtime.coordinator.state.collectAsStateWithLifecycle()
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    Page {
-        Group {
-            Line("Navis Nano", R.drawable.ic_chip, "内置")
-            Line("置信度阈值", R.drawable.ic_tune, "${(model.minConfidenceThreshold * 100).toInt()}%")
-            Slider(model.minConfidenceThreshold, { manager.setMinConfidenceThreshold(it) },
-                Modifier.padding(horizontal = 20.dp), valueRange = 0.3f..0.9f, steps = 11, enabled = !state.status.active,
-                onValueChangeFinished = runtime::saveThreshold)
-        }
-        Note("置信度低于阈值时，任务会暂停并交给你处理。")
-        Spacer(Modifier.height(24.dp))
-        PrimaryAction(if (busy) "正在恢复…" else "恢复内置模型", !busy && !state.status.active) {
-            busy = true
-            scope.launch {
-                val code = withContext(Dispatchers.IO) { manager.restoreBundledModel() }
-                message = if (code == EdgeLoadCode.OK) "模型已恢复" else "恢复失败，请检查存储空间。"
-                busy = false
-            }
-        }
-        Note(message)
     }
 }

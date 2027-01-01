@@ -537,6 +537,8 @@ class LiveSessionCoordinator(
                     }
                     if (micStarted) {
                         transport.sendText(MossLiveProtocol.micState(!audioController.isMuted))
+                    } else {
+                        onForegroundServiceState(false, _state.value.screenSharing)
                     }
                 }
 

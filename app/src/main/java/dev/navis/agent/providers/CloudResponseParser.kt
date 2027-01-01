@@ -30,12 +30,20 @@ object CloudResponseParser {
         isLenient = true
     }
 
-    fun parse(rawContent: String, observation: ObservationSnapshot): CloudParseOutcome {
+    fun parse(rawContent: String, observation: ObservationSnapshot): CloudParseOutcome = try {
+        parseResponse(rawContent, observation)
+    } catch (_: IllegalArgumentException) {
+        CloudParseOutcome.Invalid("模型返回的字段类型有误。")
+    } catch (_: IllegalStateException) {
+        CloudParseOutcome.Invalid("模型返回的字段格式有误。")
+    }
+
+    private fun parseResponse(rawContent: String, observation: ObservationSnapshot): CloudParseOutcome {
         val clean = extractJsonObjectText(rawContent)
         val root = try {
             json.parseToJsonElement(clean).jsonObject
-        } catch (e: Throwable) {
-            return CloudParseOutcome.Invalid("模型输出不是合法 JSON：${e.message ?: "parse error"}")
+        } catch (_: IllegalArgumentException) {
+            return CloudParseOutcome.Invalid("模型输出不是合法 JSON。")
         }
 
         val rationale = root["rationale"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

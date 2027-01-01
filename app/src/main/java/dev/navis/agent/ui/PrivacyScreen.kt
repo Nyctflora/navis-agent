@@ -23,7 +23,7 @@ internal fun PrivacyScreen(runtime: NavisRuntime) {
             Toggle("发送脱敏界面文字", R.drawable.ic_notes, config.allowSendTree) { apply(tree = it) }
             Toggle("关闭深度思考", R.drawable.ic_tune, config.disableThinking) { apply(fast = it) }
         }
-        Note("关闭文字发送后，云端规划将暂停。本机任务无需联网。")
+        Note("关闭后，任务规划会暂停。录音与回听仍可使用。")
         Section("云端请求限制")
         Group {
             Limit("超时", config.timeoutSeconds, "秒", 10..90) { apply(timeout = it) }
@@ -34,7 +34,7 @@ internal fun PrivacyScreen(runtime: NavisRuntime) {
         if (clear) AlertDialog(
             onDismissRequest = { clear = false },
             title = { Text("清除模型配置和密钥？") },
-            text = { Text("云端模型、图像识别和实时对话都需要重新配置。") },
+            text = { Text("规划、图像识别、实时对话和录音转写都需要重新配置。") },
             confirmButton = { TextButton({
                 runtime.liveCoordinator.disconnect()
                 repo.clearAllSecretsAndReset()

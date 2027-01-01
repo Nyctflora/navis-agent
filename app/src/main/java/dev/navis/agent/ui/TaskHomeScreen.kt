@@ -3,8 +3,6 @@ package dev.navis.agent.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,7 +34,7 @@ internal fun TaskHomeScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
     val apps by runtime.directory.state.collectAsStateWithLifecycle()
     var instruction by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
-    var offline by rememberSaveable { mutableStateOf(true) }
+    val record = rememberVoiceCapture(instruction.length) { instruction = appendTranscript(instruction, it) }
     var preventSubmit by rememberSaveable { mutableStateOf(true) }
     val config by runtime.modelConfigRepo.config.collectAsStateWithLifecycle()
 
@@ -45,8 +43,8 @@ internal fun TaskHomeScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
     val compact = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { 735.dp.toPx() }
     val next = when {
         !connected -> "开启无障碍服务" to Route.Access
-        !offline && !config.isPlannerConfigured -> "配置云端模型" to Route.Cloud
-        !offline && !config.allowSendTree -> "设置数据权限" to Route.Privacy
+        !config.isPlannerConfigured -> "配置规划大模型" to Route.Cloud
+        !config.allowSendTree -> "设置数据权限" to Route.Privacy
         apps.loaded && apps.selected.isEmpty() -> "选择应用" to Route.Scope
         else -> null
     }
@@ -55,7 +53,7 @@ internal fun TaskHomeScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
         if (next != null) {
             focus.clearFocus()
             open(next.second)
-        } else if (runtime.startInstruction(instruction, offline, allowSubmit = !preventSubmit) { issue = it }) {
+        } else if (runtime.startInstruction(instruction, allowSubmit = !preventSubmit) { issue = it }) {
             focus.clearFocus()
             instruction = ""
             preventSubmit = true
@@ -103,22 +101,22 @@ internal fun TaskHomeScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
                 if (issue.isNotEmpty()) Box(Modifier.padding(horizontal = 20.dp)) { Note(issue, error = true) }
                 Row(Modifier.padding(start = 12.dp, bottom = 12.dp, end = 8.dp).fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.selectableGroup().clip(MaterialTheme.shapes.medium).background(colors.surfaceVariant).padding(3.dp)) {
-                        listOf("本机", "云端").forEachIndexed { index, title ->
-                            val selected = offline == (index == 0)
-                            Row(Modifier.clip(MaterialTheme.shapes.small)
-                                .background(if (selected) colors.primaryContainer else colors.surfaceVariant)
-                                .selectable(selected, role = Role.RadioButton) { offline = index == 0 }
-                                .heightIn(min = 42.dp).padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
-                                Glyph(if (index == 0) R.drawable.ic_chip else R.drawable.ic_cloud, tint = color, size = 17)
-                                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = color)
-                            }
+                    Box(Modifier.weight(1f)) {
+                        Row(Modifier.clip(MaterialTheme.shapes.large)
+                            .background(colors.surfaceVariant).clickable { open(Route.Cloud) }
+                            .heightIn(min = 44.dp).padding(horizontal = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Glyph(R.drawable.ic_cloud, tint = colors.primary, size = 17)
+                            Text(if (config.isPlannerConfigured) config.plannerModel else "选择大模型",
+                                Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.primary)
+                            Glyph(R.drawable.ic_right, tint = colors.primary, size = 13)
                         }
                     }
-                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { focus.clearFocus(); record() }) {
+                        Glyph(R.drawable.ic_mic, "录音", colors.primary, 23)
+                    }
                     if (instruction.isNotEmpty()) IconButton(onClick = { instruction = "" }) {
                         Glyph(R.drawable.ic_close, "清空", colors.onSurfaceVariant, 19)
                     }

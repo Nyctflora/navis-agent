@@ -10,6 +10,7 @@ import dev.navis.agent.providers.InstalledAppInfo
 import dev.navis.agent.providers.TreePromptCompressor
 import dev.navis.agent.screen.ScreenCaptureResult
 import dev.navis.agent.screen.ScreenSource
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 记录请求耗时、用量和失败原因，避免规划器依赖界面实现。 */
@@ -29,14 +30,58 @@ class CloudMultiModelPlanner(
     private val llmClient: CloudLlmClient,
     private val screenSource: ScreenSource,
     private val installedAppsProvider: () -> List<InstalledAppInfo> = { emptyList() },
-    private val usageRecorder: CloudUsageRecorder = NoOpCloudUsageRecorder
+    private val usageRecorder: CloudUsageRecorder = NoOpCloudUsageRecorder,
+    private val currentScope: () -> Set<String>? = { null }
 ) : Planner {
 
-    override val id: String = "cloud-multi-model-planner-v0.2"
+    override val id: String = "cloud-tool-planner"
     override val mode: AgentMode = AgentMode.CLOUD_MULTI_MODEL
 
-    private var activeTaskId: String? = null
-    private val taskRequestCount = AtomicInteger(0)
+    private class Session(val goal: TaskGoal, val config: CloudModelConfig, val requests: AtomicInteger) {
+        var approved: AppLaunch.Tool? = null
+        var lastImage: ImageHint? = null
+    }
+
+    private class ImageHint(val window: Int, val packageName: String, val digest: ByteArray, val hint: String)
+    @Volatile private var session: Session? = null
+
+    override fun isCurrent(goal: TaskGoal): Boolean {
+        val context = session ?: return false
+        return context.goal == goal && context.config == configProvider() &&
+            currentScope()?.containsAll(goal.allowedPackages) != false
+    }
+
+    private fun changed() = PlannerOutput.RequestTakeover(
+        "目标、模型或应用范围已变更。", "请核对配置和应用范围后再继续。"
+    )
+
+    private suspend fun planNavigation(
+        input: PlannerInput, context: Session, tool: AppLaunch.Tool, key: String
+    ): PlannerOutput {
+        val config = context.config
+        context.requests.incrementAndGet()
+        val result = llmClient.completeChatJson(
+            config.plannerEndpoint, key, NavigationProtocol.SYSTEM, NavigationProtocol.request(tool),
+            config.timeoutSeconds, config.disableThinking
+        )
+        if (context !== session || !isCurrent(input.goal) || AppLaunch.bind(input, installedAppsProvider()) != tool) {
+            return changed()
+        }
+        when (result) {
+            is CloudCallResult.Failure -> {
+                usageRecorder.onError(result.message)
+                return PlannerOutput.RequestTakeover("大模型规划失败：${result.message}", "请检查网络和模型配置后继续。")
+            }
+            is CloudCallResult.Success -> {
+                usageRecorder.onPlannerCall(result.promptTokens, result.completionTokens, result.elapsedMs, true)
+                if (!NavigationProtocol.accepts(tool, result.content)) {
+                    return PlannerOutput.RequestTakeover("模型没有确认指定的应用或操作。", "请核对任务后重试。")
+                }
+            }
+        }
+        context.approved = tool
+        return tool.run(input)
+    }
 
     companion object {
         private val SYSTEM_PROMPT = """
@@ -99,14 +144,13 @@ class CloudMultiModelPlanner(
     }
 
     override suspend fun proposeNext(input: PlannerInput): PlannerOutput {
-        if (activeTaskId != input.goal.taskId) {
-            activeTaskId = input.goal.taskId
-            taskRequestCount.set(0)
-        }
-
-        val installed = installedAppsProvider()
-        AppLaunch.resolve(input, installed)?.let { return it }
         val config = configProvider()
+        val previous = session
+        val context = if (previous?.goal == input.goal && previous.config == config) previous else {
+            val budget = previous?.takeIf { it.goal.taskId == input.goal.taskId }?.requests ?: AtomicInteger()
+            Session(input.goal, config, budget).also { session = it }
+        }
+        if (!isCurrent(input.goal)) return changed()
         if (!config.allowSendTree) {
             val msg = "已关闭脱敏界面文字发送，云端规划已暂停。"
             usageRecorder.onError(msg)
@@ -116,17 +160,22 @@ class CloudMultiModelPlanner(
             )
         }
 
-        val plannerKey = plannerApiKeyProvider()?.trim().orEmpty()
-        if (!config.isPlannerConfigured || plannerKey.isEmpty()) {
+        if (!config.isPlannerConfigured) {
             val msg = "规划模型端点或 API 密钥未配置。"
             usageRecorder.onError(msg)
             return PlannerOutput.RequestTakeover(
                 reason = msg,
-                suggestedUserAction = "请在“云端模型”中填写地址、模型名和密钥。"
+                suggestedUserAction = "请在“规划大模型”中填写地址、模型名和密钥。"
             )
         }
 
-        val used = taskRequestCount.get()
+        if (!isCurrent(input.goal)) return changed()
+        val installed = installedAppsProvider()
+        val route = AppLaunch.bind(input, installed)
+        if (route is AppLaunch.Pause) return route.response
+        if (route is AppLaunch.Tool && route == context.approved) return route.run(input)
+        context.approved = null
+        val used = context.requests.get()
         if (used >= config.maxRequestsPerTask) {
             val msg = "已达到单次任务云端请求预算上限（$used/${config.maxRequestsPerTask} 次）。"
             usageRecorder.onError(msg)
@@ -135,6 +184,14 @@ class CloudMultiModelPlanner(
                 suggestedUserAction = "可在“数据与请求”中调整单次任务的请求上限。"
             )
         }
+
+        // Unseal the key once per request, never for each step of an approved local tool.
+        val plannerKey = plannerApiKeyProvider()?.trim().orEmpty()
+        if (plannerKey.isEmpty()) {
+            return PlannerOutput.RequestTakeover("无法读取规划密钥。", "请在“规划大模型”中重新保存密钥。")
+        }
+        if (context !== session || !isCurrent(input.goal)) return changed()
+        if (route is AppLaunch.Tool) return planNavigation(input, context, route, plannerKey)
 
         val treeSufficient = TreePromptCompressor.isTreeSufficient(
             snapshot = input.observation,
@@ -149,8 +206,14 @@ class CloudMultiModelPlanner(
             val visionKey = visionApiKeyProvider()?.trim().orEmpty()
             if (visionKey.isNotEmpty() && TreePromptCompressor.isSafeForVisionUpload(input.observation)) {
                 val frame = screenSource.captureWindow(input.observation)
-                if (frame is ScreenCaptureResult.Success && configProvider() == config) {
-                    if (taskRequestCount.incrementAndGet() <= config.maxRequestsPerTask) {
+                if (frame is ScreenCaptureResult.Success && context === session && isCurrent(input.goal)) {
+                    val digest = MessageDigest.getInstance("SHA-256").digest(frame.pngBytes)
+                    val screen = input.observation
+                    val last = context.lastImage
+                    if (last != null && last.window == screen.windowId && last.packageName == screen.packageName &&
+                        last.digest.contentEquals(digest)) {
+                        visionSupplement = last.hint
+                    } else if (context.requests.incrementAndGet() < config.maxRequestsPerTask) {
                         skippedVision = false
                         val visionRes = llmClient.completeVision(
                             endpoint = config.visionEndpoint,
@@ -168,7 +231,9 @@ class CloudMultiModelPlanner(
                                     visionRes.completionTokens,
                                     visionRes.elapsedMs
                                 )
-                                visionSupplement = SensitiveRedactor.redactText(visionRes.content.take(300))
+                                val hint = SensitiveRedactor.redactText(visionRes.content.take(300))
+                                context.lastImage = ImageHint(screen.windowId, screen.packageName, digest, hint)
+                                visionSupplement = hint
                             }
                             is CloudCallResult.Failure -> {
                                 usageRecorder.onError("视觉补充失败（已降级纯树）：${visionRes.message}")
@@ -179,11 +244,9 @@ class CloudMultiModelPlanner(
             }
         }
 
-        if (configProvider() != config) {
-            return PlannerOutput.RequestTakeover("模型或数据权限已变更。", "请核对后点“继续任务”。")
-        }
-        val userPrompt = buildUserPrompt(input, visionSupplement, installed)
-        taskRequestCount.incrementAndGet()
+        if (context !== session || !isCurrent(input.goal)) return changed()
+        val userPrompt = buildUserPrompt(input, visionSupplement, installed, context)
+        context.requests.incrementAndGet()
 
         val callResult = llmClient.completeChatJson(
             endpoint = config.plannerEndpoint,
@@ -195,6 +258,7 @@ class CloudMultiModelPlanner(
         )
 
         return handlePlannerCallResult(
+            context = context,
             callResult = callResult,
             input = input,
             config = config,
@@ -206,6 +270,7 @@ class CloudMultiModelPlanner(
     }
 
     private suspend fun handlePlannerCallResult(
+        context: Session,
         callResult: CloudCallResult,
         input: PlannerInput,
         config: CloudModelConfig,
@@ -214,6 +279,7 @@ class CloudMultiModelPlanner(
         skippedVision: Boolean,
         allowFormatRepairRetry: Boolean
     ): PlannerOutput {
+        if (context !== session || !isCurrent(input.goal)) return changed()
         return when (callResult) {
             is CloudCallResult.Failure -> {
                 usageRecorder.onError(callResult.message)
@@ -239,8 +305,9 @@ class CloudMultiModelPlanner(
                         } else output
                     }
                     is CloudParseOutcome.Invalid -> {
-                        if (allowFormatRepairRetry && taskRequestCount.get() < config.maxRequestsPerTask) {
-                            taskRequestCount.incrementAndGet()
+                        if (allowFormatRepairRetry && context.requests.get() < config.maxRequestsPerTask) {
+                            if (context !== session || !isCurrent(input.goal)) return changed()
+                            context.requests.incrementAndGet()
                             val repairPrompt = "$userPrompt\n\n[FORMAT REPAIR] Your previous reply could not be parsed (${parsed.reason}). Return ONLY one valid JSON object following the schema."
                             val retryResult = llmClient.completeChatJson(
                                 endpoint = config.plannerEndpoint,
@@ -251,6 +318,7 @@ class CloudMultiModelPlanner(
                                 disableThinking = config.disableThinking
                             )
                             handlePlannerCallResult(
+                                context = context,
                                 callResult = retryResult,
                                 input = input,
                                 config = config,
@@ -273,7 +341,7 @@ class CloudMultiModelPlanner(
         }
     }
 
-    private fun buildUserPrompt(input: PlannerInput, visionSupplement: String?, installed: List<InstalledAppInfo>): String {
+    private fun buildUserPrompt(input: PlannerInput, visionSupplement: String?, installed: List<InstalledAppInfo>, context: Session): String {
         val installedByPkg = installed.associateBy { it.packageName }
         val allowedAppsDesc = AppLaunch.relevant(input, installed).sorted().joinToString("\n") { pkg ->
             val label = installedByPkg[pkg]?.label ?: pkg.substringAfterLast('.')
@@ -310,7 +378,7 @@ class CloudMultiModelPlanner(
         return buildString {
             appendLine("=== GOAL ===")
             appendLine(input.goal.instruction)
-            appendLine("allowSubmit=${input.goal.allowSubmit} remainingSteps=${input.remainingSteps} remainingRequests=${configProvider().maxRequestsPerTask - taskRequestCount.get()}")
+            appendLine("allowSubmit=${input.goal.allowSubmit} remainingSteps=${input.remainingSteps} remainingRequests=${context.config.maxRequestsPerTask - context.requests.get()}")
             appendLine()
             appendLine("=== ALLOWED APPS (use exact packageName for OPEN_APP) ===")
             appendLine(allowedAppsDesc)

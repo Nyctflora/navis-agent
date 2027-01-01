@@ -42,7 +42,7 @@ internal enum class Route(val title: String, val icon: Int = 0) {
     Live("对话", R.drawable.ic_voice),
     Settings("设置", R.drawable.ic_tune),
     Scope("允许操作的应用"), Result("任务结果"), Access("权限管理"),
-    Offline("本机模型"), Cloud("云端模型"), Vision("图像识别"), Speech("实时对话"),
+    Cloud("规划大模型"), Transcription("录音转文字"), Vision("图像识别"), Speech("实时对话"),
     Floating("悬浮窗"), Privacy("数据与请求"), Updates("版本更新"), History("更新日志"), Debug("开发工具")
 }
 
@@ -58,7 +58,7 @@ internal fun NavisShell(runtime: NavisRuntime) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var stack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    val page = stack.lastOrNull()?.let { Route.valueOf(it) } ?: tab
+    val page = Route.entries.firstOrNull { it.name == stack.lastOrNull() } ?: tab
     val holder = rememberSaveableStateHolder()
     fun open(route: Route) {
         if (route in tabs) {
@@ -128,8 +128,7 @@ internal fun NavisShell(runtime: NavisRuntime) {
                             Route.Scope -> ScopeScreen(runtime, ::back)
                             Route.Result -> ResultScreen(runtime, ::back)
                             Route.Access -> AccessScreen()
-                            Route.Cloud, Route.Vision, Route.Speech -> EndpointScreen(page, runtime)
-                            Route.Offline -> OfflineScreen(runtime)
+                            Route.Cloud, Route.Vision, Route.Speech, Route.Transcription -> EndpointScreen(page, runtime)
                             Route.Privacy -> PrivacyScreen(runtime)
                             Route.Updates -> UpdatesScreen(runtime.updates, ::open)
                             Route.History -> ChangelogScreen()

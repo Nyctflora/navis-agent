@@ -16,7 +16,7 @@ import dev.navis.agent.protocol.ActionEnvelope
 import dev.navis.agent.protocol.AgentAction
 import dev.navis.agent.protocol.ProtocolErrorCode
 import dev.navis.agent.providers.InstalledAppInfo
-import dev.navis.agent.providers.OkHttpCloudLlmClient
+import dev.navis.agent.providers.CloudModelConfig
 import dev.navis.agent.screen.ScreenCaptureResult
 import dev.navis.agent.screen.ScreenSource
 import dev.navis.agent.verifier.ResultVerifier
@@ -51,7 +51,7 @@ class ChatNavigationTest {
         val calls = mutableListOf<AgentAction>()
         var returnFrames = 0
         private val planner = CloudMultiModelPlanner(
-            { error("Chat routing must stay local") }, { null }, { null }, OkHttpCloudLlmClient(), this,
+            { CloudModelConfig(hasPlannerKey = true) }, { "fixture" }, { null }, NavigationModel(), this,
             { listOf(InstalledAppInfo("com.miui.weather2", "天气"), InstalledAppInfo(qq, "QQ")) }
         )
         val coordinator = TaskCoordinator(this, this, PolicyEngine(), this)

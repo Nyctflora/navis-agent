@@ -8,8 +8,7 @@ import dev.navis.agent.protocol.AgentAction
 enum class AgentMode {
     DEMO_LOCAL,
     CLOUD_MULTI_MODEL,
-    REALTIME_DUPLEX,
-    EDGE_LOCAL
+    REALTIME_DUPLEX
 }
 
 /** 任务目标明确限定可操作应用、提交策略与步数和时间预算。 */
@@ -101,9 +100,10 @@ sealed interface PlannerOutput {
     ) : PlannerOutput
 }
 
-/** 云端、本机和测试规划器共用的单步接口。 */
+/** The dispatcher rechecks the planning context immediately before each effect. */
 interface Planner {
     val id: String
     val mode: AgentMode
+    fun isCurrent(goal: TaskGoal): Boolean = true
     suspend fun proposeNext(input: PlannerInput): PlannerOutput
 }

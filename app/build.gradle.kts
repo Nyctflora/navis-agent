@@ -7,14 +7,13 @@ plugins {
 android {
     namespace = "dev.navis.agent"
     compileSdk = 37
-    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "dev.navis.agent"
         minSdk = 30
         targetSdk = 37
         // 发布版本统一使用 主版本 × 10000 + 次版本 × 100 + 修订号。
-        val version = "1.1.2"
+        val version = "1.2.0"
         versionName = version
         versionCode = version.split('.').fold(0) { value, part ->
             value * 100 + part.toInt().also { require(it in 0..99) }
@@ -25,13 +24,6 @@ android {
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
     }
 
     androidResources {

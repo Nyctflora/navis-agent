@@ -21,6 +21,8 @@ import dev.navis.agent.providers.FloatingStyle
 import dev.navis.agent.runtime.NavisRuntime
 import dev.navis.agent.ui.FloatingPanel
 import dev.navis.agent.ui.NavisTheme
+import dev.navis.agent.ui.VoiceCaptureActivity
+import dev.navis.agent.ui.appendTranscript
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -40,6 +42,8 @@ internal class OverlayControlManager(
     private var style by mutableStateOf(prefs.style.value)
     private var draft by mutableStateOf("")
     private var sleeping = false
+    private var voiceRequest: String? = null
+    private var restoreInput = false
     private fun dp(value: Int) = (value * service.resources.displayMetrics.density).roundToInt()
 
     fun update(next: TaskStatus, appearance: FloatingStyle) {
@@ -79,6 +83,7 @@ internal class OverlayControlManager(
         val old = panel
         panel = null
         old?.dismiss()
+        voiceRequest = null
         draft = ""
     }
 
@@ -100,6 +105,30 @@ internal class OverlayControlManager(
         }
     }
 
+    private fun record() {
+        if (status.active || sleeping || guard?.isKeyguardLocked == true) return
+        val token = java.util.UUID.randomUUID().toString()
+        voiceRequest = token
+        restoreInput = panel?.mode == Mode.INPUT
+        if (panel?.mode != Mode.EDGE) present(Mode.EDGE)
+        val request = VoiceCaptureActivity.intent(service, draft.length, token)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        try {
+            service.startActivity(request)
+        } catch (_: SecurityException) {
+            voiceRequest = null
+            openApp()
+        }
+    }
+
+    fun finishRecording(token: String, transcript: String?) {
+        if (voiceRequest != token) return
+        voiceRequest = null
+        if (status.active || sleeping || !style.enabled || guard?.isKeyguardLocked == true) return
+        if (!transcript.isNullOrBlank()) draft = appendTranscript(draft, transcript)
+        if (transcript != null || restoreInput) present(Mode.INPUT)
+    }
+
     private fun openApp() {
         present(Mode.EDGE)
         runtime.taskPageRequests.trySend(Unit)
@@ -118,6 +147,13 @@ internal class OverlayControlManager(
         fun scheduleTuck() {
             surface.decorView.removeCallbacks(shrink)
             if (mode == Mode.BALL && style.autoHide) surface.decorView.postDelayed(shrink, 3200)
+        }
+
+        private fun requestVoice() {
+            // Compose finishes long-press haptics on the current node before we replace its window.
+            surface.decorView.post {
+                if (panel === this && !drag) record()
+            }
         }
 
         private fun toggle() {
@@ -167,9 +203,9 @@ internal class OverlayControlManager(
                     NavisTheme {
                         FloatingPanel(runtime, style, status, editing, tucked, prefs.onRight,
                             Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled, draft, { draft = it },
-                            toggle = { toggle() }, open = ::openApp,
-                            submit = { offline, error ->
-                                if (runtime.startInstruction(draft, offline, onError = error)) draft = ""
+                            toggle = { toggle() }, open = { openApp() }, record = { requestVoice() },
+                            submit = { error ->
+                                if (runtime.startInstruction(draft, onError = error)) draft = ""
                             })
                     }
                 }
@@ -195,7 +231,9 @@ internal class OverlayControlManager(
                 decor.onApplyWindowInsets(insets)
             }
             // 设置模糊前必须先创建 DecorView；系统停用跨窗口模糊时保留渐变与高光。
-            if (!tucked && Build.VERSION.SDK_INT >= 31) surface.setBackgroundBlurRadius(dp(if (editing) 24 else 14))
+            if (!tucked && (editing || status.active) && Build.VERSION.SDK_INT >= 31) {
+                surface.setBackgroundBlurRadius(dp(if (editing) 24 else 14))
+            }
             if (tucked) view.translationX = dp(18) * (if (prefs.onRight) 1f else -1f)
             view.scaleX = if (editing) .88f else .8f
             view.scaleY = if (editing) .76f else .8f
@@ -215,7 +253,7 @@ internal class OverlayControlManager(
             val p = surface.attributes
             val view = surface.decorView
             p.width = when {
-                tucked -> dp(22)
+                tucked -> dp(style.size / 2 + 6)
                 editing -> minOf(width - inset * 2, dp(320 + (style.size - 48) * 4))
                 status.active -> LayoutParams.WRAP_CONTENT
                 else -> dp(style.size)
@@ -223,7 +261,6 @@ internal class OverlayControlManager(
             p.height = LayoutParams.WRAP_CONTENT
             p.alpha = when {
                 editing || status.active -> 1f
-                tucked -> (style.opacity / 100f).coerceAtLeast(.58f)
                 else -> style.opacity / 100f
             }
             maxX = (width - if (p.width > 0) p.width else view.width).coerceAtLeast(0)
@@ -250,6 +287,23 @@ internal class OverlayControlManager(
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (panel !== this) return true
+            // Android can coalesce MOVE events. Include the final pointer position before snapping.
+            if (canDrag && (event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_UP)) {
+                val dx = (event.rawX - downX).roundToInt()
+                val dy = (event.rawY - downY).roundToInt()
+                if (!drag && dx * dx + dy * dy > slop * slop) {
+                    drag = true
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                if (drag) {
+                    positioned = editing
+                    move(initialX + dx, initialY + dy)
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE) return true
+                }
+            }
             val p = surface.attributes
             when (event.actionMasked) {
                 MotionEvent.ACTION_OUTSIDE -> {
@@ -265,23 +319,6 @@ internal class OverlayControlManager(
                     downY = event.rawY
                     initialX = p.x
                     initialY = p.y
-                }
-                MotionEvent.ACTION_MOVE -> if (canDrag) {
-                    val dx = (event.rawX - downX).roundToInt()
-                    val dy = (event.rawY - downY).roundToInt()
-                    if (!drag && dx * dx + dy * dy > slop * slop) {
-                        drag = true
-                        // 超过系统触摸阈值后撤销子控件的点击，防止拖动时误发任务。
-                        val cancel = MotionEvent.obtain(event)
-                        cancel.action = MotionEvent.ACTION_CANCEL
-                        super.dispatchTouchEvent(cancel)
-                        cancel.recycle()
-                    }
-                    if (drag) {
-                        positioned = editing
-                        move(initialX + dx, initialY + dy)
-                        return true
-                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (drag) {

@@ -1,11 +1,10 @@
 package dev.navis.agent.realtime
 
-import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
-import android.media.MediaRecorder
+import dev.navis.agent.voice.Microphone
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
@@ -54,7 +53,6 @@ interface RealtimeAudioController {
 /** 音频线程负责采集与播放；暂停、静音和释放资源由会话协调器控制。 */
 class AndroidDuplexAudioEngine : RealtimeAudioController {
     companion object {
-        private const val CAPTURE_SAMPLE_RATE = MossLiveProtocol.INPUT_AUDIO_SAMPLE_RATE
         private const val CAPTURE_FRAME_SAMPLES = 320 // 20 ms @ 16 kHz
         private const val CAPTURE_FRAME_BYTES = CAPTURE_FRAME_SAMPLES * 2 // 640 bytes
         private const val MAX_PLAYBACK_QUEUE_CHUNKS = 24
@@ -101,32 +99,11 @@ class AndroidDuplexAudioEngine : RealtimeAudioController {
     override val isPlayingAudio: Boolean
         get() = playingFlag.get()
 
-    @SuppressLint("MissingPermission")
+    @Synchronized
     override fun startCapture(onUplinkPcm16k: (ByteArray) -> Unit): Boolean {
         if (captureRunning.get()) return true
-
-        val minBuf = AudioRecord.getMinBufferSize(
-            CAPTURE_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(CAPTURE_FRAME_BYTES * 4)
-
-        val record = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                CAPTURE_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf
-            )
-        } catch (_: Throwable) {
-            return false
-        }
-
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            runCatching { record.release() }
-            return false
-        }
+        if (audioRecord != null) stopCapture()
+        val record = Microphone.open(forCall = true) ?: return false
 
         // 启用硬件回声消除与降噪，减小播报声音触发自我打断的概率。
         runCatching {
@@ -146,26 +123,27 @@ class AndroidDuplexAudioEngine : RealtimeAudioController {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = ByteArray(CAPTURE_FRAME_BYTES)
             val silence = ByteArray(CAPTURE_FRAME_BYTES)
-            runCatching { record.startRecording() }
-            while (captureRunning.get()) {
-                val read = runCatching { record.read(buffer, 0, buffer.size) }.getOrDefault(-1)
-                if (read > 0) {
+            try {
+                while (captureRunning.get() && audioRecord === record) {
+                    val read = record.read(buffer, 0, buffer.size)
+                    if (read <= 0) break
                     sentSamplesCounter.addAndGet((read / 2).toLong())
                     val out = if (mutedFlag.get()) {
                         if (read == silence.size) silence else ByteArray(read)
-                    } else {
-                        buffer.copyOf(read)
-                    }
+                    } else buffer.copyOf(read)
                     onUplinkPcm16k(out)
-                } else if (read < 0) {
-                    break
                 }
+            } catch (_: RuntimeException) {
+                // A revoked permission or disconnected audio device closes the stream.
+            } finally {
+                Microphone.close(record)
+                if (audioRecord === record) captureRunning.set(false)
             }
-            runCatching { record.stop() }
         }
         return true
     }
 
+    @Synchronized
     override fun stopCapture() {
         captureRunning.set(false)
         val t = captureThread
@@ -175,7 +153,7 @@ class AndroidDuplexAudioEngine : RealtimeAudioController {
         echoCanceler = null
         runCatching { noiseSuppressor?.release() }
         noiseSuppressor = null
-        runCatching { audioRecord?.release() }
+        Microphone.close(audioRecord)
         audioRecord = null
     }
 

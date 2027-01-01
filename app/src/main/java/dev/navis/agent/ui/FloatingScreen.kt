@@ -32,7 +32,7 @@ internal fun FloatingScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
             Note("开启无障碍服务后即可使用悬浮窗。")
             PrimaryAction("前往权限管理") { open(Route.Access) }
         } else if (style.enabled) {
-            Note("向屏幕外侧滑动收起，轻点边缘展开，向内拉出悬浮球。")
+            Note("轻点输入，长按录音。拖到屏幕两侧贴边，向外推收起。")
         }
         Spacer(Modifier.height(20.dp))
         Group {

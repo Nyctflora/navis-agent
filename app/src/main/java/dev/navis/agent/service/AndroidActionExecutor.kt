@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.Region
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -52,7 +53,7 @@ class AndroidActionExecutor(
             is AgentAction.SetText -> executeSetText(service, observation, action.nodeId, action.text)
             is AgentAction.Scroll -> executeScroll(service, observation, action.nodeId, action.direction)
             is AgentAction.ScrollToFind -> executeScrollToFind(service, observation, action, context)
-            is AgentAction.Tap -> executeTap(service, action.point.x, action.point.y)
+            is AgentAction.Tap -> executeTap(service, action.point.x, action.point.y, observation)
             is AgentAction.Swipe -> executeSwipe(
                 service,
                 action.start.x,
@@ -541,7 +542,8 @@ class AndroidActionExecutor(
     private suspend fun executeTap(
         service: NavisAccessibilityService,
         normX: Float,
-        normY: Float
+        normY: Float,
+        screen: ObservationSnapshot? = null
     ): ExecutionResult {
         val (w, h) = displaySize(service)
         if (w <= 0 || h <= 0) {
@@ -549,6 +551,18 @@ class AndroidActionExecutor(
         }
         val px = (normX * w).coerceIn(1f, (w - 1).toFloat())
         val py = (normY * h).coerceIn(1f, (h - 1).toFloat())
+        if (screen != null) {
+            val windows = service.windows
+            val app = windows.foregroundApp()
+            val area = Region()
+            if (app == null || app.id != screen.windowId || w != screen.displayWidth || h != screen.displayHeight ||
+                windows.any { it.layer > app.layer && run {
+                    it.getRegionInScreen(area)
+                    area.contains(px.toInt(), py.toInt())
+                } }) {
+                return ExecutionResult.Failed(ProtocolErrorCode.UNSUPPORTED_ACTION, "目标窗口已变化或被其他窗口遮挡。")
+            }
+        }
         val path = Path().apply { moveTo(px, py) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))

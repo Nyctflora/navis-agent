@@ -1,4 +1,4 @@
-# Verifying Navis 1.1.1
+# Verifying Navis 1.1.2
 
 ## Build and tests
 
@@ -7,13 +7,13 @@
   :fixture-catalog:assembleDebug :fixture-draft:assembleDebug
 ```
 
-The local test run covered **51 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning and launch resolution (12), chat navigation (9), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
+The local test run covered **57 cases**: coordinator (12), policy and protocol (5), provider clients (5), realtime behavior (5), on-device planning and launch resolution (12), chat navigation (15), and releases (3). Provider tests use controlled responses. Live, credentialed provider inference and microphone quality are outside this run.
 
 The signed package is built for ARM64, Android 11 or later. Android lint flags missing native x86-64 support for ChromeOS, which is outside the phone target. Verify APK Signature Scheme v3 and 16 KB alignment with the Android SDK:
 
 ```sh
-apksigner verify --verbose --print-certs Navis-1.1.1-arm64-v8a.apk
-zipalign -c -P 16 4 Navis-1.1.1-arm64-v8a.apk
+apksigner verify --verbose --print-certs Navis-1.1.2-arm64-v8a.apk
+zipalign -c -P 16 4 Navis-1.1.2-arm64-v8a.apk
 ```
 
 Release signer SHA-256: `cb09fb014df6e77a7b4dda9bdacb0f47a08e2d38c43507e943f16a6187bfb761`. The APK digest changes with each release; use the matching `SHA256SUMS` asset.
@@ -33,6 +33,13 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 | Floating input | Change size and transparency, drag across the screen, expand the input, move it by its handle and submit a task. Swipe to tuck, drag inward to restore and tap the edge to expand. Check automatic docking and height restoration after opening and closing the keyboard on both sides. |
 | Layout | Check the light and dark themes, a 320 dp wide viewport at 1.35 font scale, and rotation. |
 | Update | From a lower version with the same production signer, check, download, grant installation permission, confirm in Android, and recheck the version. |
+
+### 1.1.2 results
+
+- Use fictional entries to exercise short names, identical suffixes, group members, message hits and search shortcuts. Keep the result list empty for two reads. Only one search edit is allowed. Require the full selected title, including its prefix, on the conversation page.
+- Repeat the same search after opening a contact once. In a mixed section, change the selected row's badge to a group, a history item or no badge while leaving a contact badge on the next row. All three must stop without a click.
+- Reject an advertised contact click and cover the title, move a different contact into its place, or transition to the chat before a second action. None of these cases should result in a tap. An unchanged, unobstructed row permits a single policy-checked touch. Also test a second person appearing in a later batch of results.
+- **Signed build:** two consecutive runs on an Android 17 ARM64 phone with QQ 9.5.0 signed in. Each started from Navis with QQ on its main screen, local planning selected and submission disabled. Both reached the requested conversation in six steps (4.3 s and 3.6 s on the task results screen). The full title matched, the message field remained empty, and no send action was issued. The installed package matched the signed APK by SHA-256. No contact names or chat content are included here.
 
 ### 1.1.1 results
 

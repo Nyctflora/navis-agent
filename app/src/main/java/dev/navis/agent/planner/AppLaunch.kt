@@ -90,7 +90,9 @@ internal object AppLaunch {
         } else allowed.singleOrNull() ?: return PlannerOutput.AskUser(
             "要打开哪个“$raw”？", allowed.map(::label), choice, "发现同名应用，请按包名选择。"
         )
-        ChatTarget.parse(target.packageName, tail)?.let { return it.next(input) }
+        val chat = input.openedChat?.takeIf { it.packageName == target.packageName }
+            ?: ChatTarget.parse(target.packageName, tail)
+        if (chat != null) return chat.next(input)
         if (input.observation.packageName == target.packageName) {
             if (tail.isEmpty()) return PlannerOutput.CompleteCandidate("已打开“${target.label}”。", emptyMap())
             return destination.matchEntire(tail)?.let { navigate(it.groupValues[1].trim()) }

@@ -9,7 +9,7 @@ import java.text.Normalizer
 
 /** Navigation stages are consumed only after the coordinator's freshness check. */
 enum class NavigationStep {
-    LAUNCH, WAIT_APP, LEAVE_THREAD, SHOW_MESSAGES, SEARCH, WAIT_SEARCH, FILTER, WAIT_RESULTS,
+    LAUNCH, WAIT_APP, LEAVE_THREAD, SHOW_MESSAGES, SEARCH, WAIT_SEARCH, SETTLE_SEARCH, FILTER, WAIT_RESULTS, WAIT_EMPTY_RESULTS,
     OPEN_RESULT, OPEN_PROFILE, WAIT_THREAD
 }
 
@@ -40,6 +40,7 @@ data class ChatTarget(val packageName: String, val name: String) {
         private val sectionTitles = setOf("消息", "联系人", "聊天", "好友", "群聊", "朋友", "最近联系人", "最近聊天", "通讯录")
         private val unrelated = setOf("聊天记录", "搜索历史", "搜索建议", "历史搜索", "相关搜索", "聊天内容", "公众号", "网络结果")
         private val previewId = Regex("""preview|snippet|summary|subtitle|last_msg|message_text|signature|timestamp|suggestion""")
+        private val qqContactHeaders = setOf("联系人", "好友")
         private val messageTools = setOf("发送", "表情", "切换到语音输入", "切换到按住说话", "按住说话", "切换到键盘")
     }
 
@@ -118,6 +119,57 @@ data class ChatTarget(val packageName: String, val name: String) {
         }
     }
 
+    // QQ also returns groups containing this person, message excerpts and web search shortcuts.
+    // Only the title of a contact row is evidence; bind a short name to its full title for this run.
+    private fun qqContacts(view: Surface): List<UiNode> {
+        val screen = view.screen
+        val titles = view.visible.filter { it.id() == "title" && !it.isEditable && !it.isCheckable }
+        val headers = titles.filter { node ->
+            val parent = screen.parentOf(node)
+            parent != null && (parent.id() == "title_container" || screen.parentOf(parent)?.id() == "title_container")
+        }.sortedBy { it.bounds.top }
+        // A previously opened person moves to a mixed section. Its type must belong to this row.
+        val contactRows = view.visible.asSequence()
+            .filter { !it.isEditable && it.id() != "title" && it.label() in qqContactHeaders }
+            .mapNotNull { screen.clickTargetOf(it)?.nodeId }.toSet()
+        return titles.filter { node ->
+            if (node in headers || !inList(screen, node, filteredContacts = true)) return@filter false
+            val section = headers.lastOrNull { it.bounds.bottom <= node.bounds.top }?.label()
+            section in qqContactHeaders ||
+                (section == "最常使用" && screen.clickTargetOf(node)?.nodeId in contactRows)
+        }
+    }
+
+    private fun openContact(view: Surface, node: UiNode): PlannerOutput {
+        val row = view.screen.clickTargetOf(node)
+        if (row == null || row.isCheckable || row.isEditable || row.isScrollable) {
+            return pause("无法安全打开这位联系人的会话。")
+        }
+        return PlannerOutput.ProposeAction(
+            AgentAction.Click(node.nodeId), ActionExpectation.NodeStateChanged(node.nodeId),
+            "打开匹配的联系人", navigationStep = NavigationStep.OPEN_RESULT, openedChat = copy(name = node.label())
+        )
+    }
+
+    // A recycled QQ row can advertise ACTION_CLICK and then reject it. Never touch a nearby row.
+    internal fun contactPoint(screen: ObservationSnapshot, nodeId: String): NormalizedPoint? {
+        if (screen.packageName != packageName || packageName != "com.tencent.mobileqq") return null
+        val node = qqContacts(inspect(screen)).singleOrNull { it.label() == name } ?: return null
+        if (node.nodeId != nodeId) return null
+        val row = screen.clickTargetOf(node) ?: return null
+        val x = node.bounds.centerX
+        val y = node.bounds.centerY
+        if (x !in row.bounds.left until row.bounds.right || y !in row.bounds.top until row.bounds.bottom) return null
+        val ancestors = generateSequence(row, screen::parentOf)
+            .take(ObservationSnapshot.MAX_ACTION_PARENTS).map { it.nodeId }.toSet()
+        if (screen.nodes.any { n ->
+                n.isVisibleToUser && x in n.bounds.left until n.bounds.right && y in n.bounds.top until n.bounds.bottom &&
+                    (n.isEditable || n.isCheckable || n.isPassword || !n.isEnabled ||
+                        (n.isClickable && n.nodeId !in ancestors))
+            }) return null
+        return NormalizedPoint(x.toFloat() / screen.displayWidth, y.toFloat() / screen.displayHeight)
+    }
+
     private fun pause(reason: String) = PlannerOutput.RequestTakeover(reason, "请手动打开目标聊天，再点“继续任务”。")
 
     private fun move(step: NavigationStep, action: AgentAction, reason: String,
@@ -190,7 +242,18 @@ data class ChatTarget(val packageName: String, val name: String) {
         val typed = field?.text.orEmpty().trim()
         if (typed.isNotEmpty() && typed != name) return pause("搜索框里已有其他内容。")
         val sections = nodes.filter { !it.isEditable && (it.label() in sectionTitles || it.label() in unrelated) }
-        val results = nodes.filter { n ->
+        val contacts = if (packageName == "com.tencent.mobileqq" && nodes.any { it.id() == "result_layout" }) {
+            qqContacts(view)
+        } else null
+        if (contacts != null && field != null && typed.isBlank() && NavigationStep.FILTER in visited) {
+            return wait(input, NavigationStep.WAIT_RESULTS, "未能确认搜索内容，请重新搜索。")
+        }
+        // The first batch may be replaced while QQ is still populating the other sections.
+        if (contacts != null && typed == name && NavigationStep.FILTER in visited &&
+            NavigationStep.WAIT_RESULTS !in visited) {
+            return move(NavigationStep.WAIT_RESULTS, AgentAction.Wait(600), "等待搜索结果稳定")
+        }
+        val results = (contacts ?: nodes).filter { n ->
             if (!n.named() || n.isCheckable || n.isScrollable) return@filter false
             val section = sections.filter { it.bounds.top < n.bounds.top }.maxByOrNull { it.bounds.top }
             if (section?.label() in unrelated) return@filter false
@@ -207,13 +270,33 @@ data class ChatTarget(val packageName: String, val name: String) {
                 results.mapIndexed { i, _ -> "第${i + 1}项 · $name" }, "chat:${screen.observationId}",
                 "请按列表从上到下的顺序选择。", results.map { it.nodeId })
         }
-        results.singleOrNull()?.let { return choose(view, it, NavigationStep.OPEN_RESULT, "打开匹配的会话") }
+        results.singleOrNull()?.let {
+            return if (contacts != null) openContact(view, it)
+                else choose(view, it, NavigationStep.OPEN_RESULT, "打开匹配的会话")
+        }
+
+        // QQ can hide the query editor once results arrive. Require our own filter step then.
+        val filtered = typed == name || (field == null && NavigationStep.FILTER in visited)
+        if (contacts != null && filtered && name.codePointCount(0, name.length) >= 2) {
+            val matches = contacts.filter { it.label().endsWith(name) && it.label() != name }
+            if (matches.size > 1) return pause("有多位联系人使用相同简称，请输入完整备注。")
+            matches.singleOrNull()?.let { return openContact(view, it) }
+        }
 
         if (field != null && NavigationStep.FILTER !in visited && typed != name) {
+            // The QQ search field can be editable before its query listener is ready.
+            if (packageName == "com.tencent.mobileqq" && NavigationStep.SEARCH in visited &&
+                NavigationStep.SETTLE_SEARCH !in visited && NavigationStep.WAIT_SEARCH !in visited) {
+                return move(NavigationStep.SETTLE_SEARCH, AgentAction.Wait(520), "等待搜索框就绪")
+            }
             return move(NavigationStep.FILTER, AgentAction.SetText(field.nodeId, name), "搜索联系人",
                 ActionExpectation.FieldEquals(field.nodeId, name))
         }
         if (field != null || NavigationStep.FILTER in visited) {
+            if (contacts?.isEmpty() == true && NavigationStep.WAIT_RESULTS in visited &&
+                NavigationStep.WAIT_EMPTY_RESULTS !in visited && nodes.none { it.id() == "title" }) {
+                return move(NavigationStep.WAIT_EMPTY_RESULTS, AgentAction.Wait(1100), "等待联系人列表加载")
+            }
             return wait(input, NavigationStep.WAIT_RESULTS, "没有找到名称完全匹配的联系人。")
         }
         if (NavigationStep.SEARCH in visited) {

@@ -83,7 +83,7 @@ class ChatNavigationTest {
         val phone = Phone(frame(label("launcher", "桌面", 120), pkg = "launcher")) { action ->
             when (action) {
                 AgentAction.OpenApp(qq) -> home
-                AgentAction.Click("search") -> frame(search)
+                AgentAction.Click("search"), is AgentAction.Wait -> frame(search)
                 AgentAction.SetText("query", "晴岚") -> result
                 AgentAction.Click("name") -> thread()
                 else -> null
@@ -91,7 +91,8 @@ class ChatNavigationTest {
         }
         phone.run()
         assertEquals(phone.state.takeoverPrompt.toString(), TaskStatus.COMPLETED, phone.state.status)
-        assertEquals(4, phone.calls.size)
+        assertEquals(4, phone.calls.count { it !is AgentAction.Wait })
+        assertTrue(phone.calls[2] is AgentAction.Wait)
         assertNull(phone.state.readBackFinalText)
         assertFalse(phone.state.toString().contains("已有草稿"))
     }
@@ -128,6 +129,136 @@ class ChatNavigationTest {
                 assertEquals(TaskStatus.COMPLETED, phone.state.status)
             }
         }
+    }
+
+    private fun qqResults(vararg names: String): ObservationSnapshot {
+        fun UiNode.resource(id: String) = copy(viewIdResourceName = "$qq:id/$id")
+        fun section(id: String, title: String, top: Int) = arrayOf(
+            label("${id}Box", "", top, "list").resource("title_container"),
+            label("${id}Wrap", "", top, "${id}Box"),
+            label(id, title, top, "${id}Wrap").resource("title")
+        )
+        val contacts = names.flatMapIndexed { i, text ->
+            val top = 420 + 162 * i
+            listOf(label("row$i", "", top, "list", true),
+                label("contact$i", text, top, "row$i").resource("title"),
+                label("info$i", "来自好友", top + 72, "row$i").resource("subtitle"))
+        }
+        return frame(label("layout", "", 230).resource("result_layout"), list.copy(className = "AbsListView"),
+            *section("contacts", "联系人", 300), *contacts.toTypedArray(),
+            *section("groups", "群聊", 980), label("group", "晴岚", 1090, "list", true).resource("title"),
+            *section("history", "聊天记录", 1200), label("record", "晴岚", 1320, "list", true).resource("title"),
+            *section("web", "搜索更多", 1490), label("shortcut", "晴岚", 1620, "list", true).resource("title"))
+    }
+
+    @Test fun qqBindsTheOnlyFilteredContactAndVerifiesTheFullTitleEvenAfterTheEditorDisappears() = runBlocking {
+        for (title in listOf("同学晴岚", "室友晴岚", "晴岚")) {
+            val phone = Phone(frame(search)) { action ->
+                when (action) {
+                    AgentAction.SetText("query", "晴岚") -> qqResults("同学晴岚")
+                    AgentAction.Click("contact0") -> thread(title)
+                    is AgentAction.Wait -> thread(title)
+                    else -> null
+                }
+            }
+            phone.run()
+            val expected = if (title == "同学晴岚") TaskStatus.COMPLETED else TaskStatus.WAITING_USER_TAKEOVER
+            assertEquals(phone.state.takeoverPrompt.toString(), expected, phone.state.status)
+            assertEquals(listOf(AgentAction.SetText("query", "晴岚"), AgentAction.Click("contact0")),
+                phone.calls.filterNot { it is AgentAction.Wait })
+        }
+    }
+
+    @Test fun qqFrequentResultsRequireAContactBadgeOnTheSameClickableRow() = runBlocking {
+        for (badge in listOf("联系人", "群聊", "聊天记录", null)) {
+            val mixed = qqResults("同学晴岚", "小组").nodes.map {
+                when (it.nodeId) {
+                    "contacts" -> it.copy(text = "最常使用")
+                    "info0" -> it.copy(text = badge)
+                    "info1" -> it.copy(text = "联系人")
+                    else -> it
+                }
+            }
+            val phone = Phone(frame(search)) { action ->
+                if (action == AgentAction.Click("contact0")) thread("同学晴岚") else frame(*mixed.toTypedArray())
+            }
+            phone.run()
+            val person = badge == "联系人"
+            assertEquals(if (person) TaskStatus.COMPLETED else TaskStatus.WAITING_USER_TAKEOVER, phone.state.status)
+            assertEquals(if (person) 1 else 0, phone.calls.count { it is AgentAction.Click })
+        }
+    }
+
+    @Test fun aRejectedContactClickOnlyFallsBackOnAnUnchangedUnobstructedRow() = runBlocking {
+        for (scenario in listOf("stable", "overlap", "replacement", "alreadyOpen")) {
+            val results = qqResults("同学晴岚")
+            val visible = when (scenario) {
+                "overlap" -> frame(*results.nodes.toTypedArray(), label("other", "更多", 420, click = true))
+                else -> results
+            }
+            lateinit var phone: Phone
+            phone = Phone(frame(search)) { action ->
+                when (action) {
+                    AgentAction.SetText("query", "晴岚") -> visible
+                    AgentAction.Click("contact0") -> {
+                        if (scenario == "replacement") phone.page = qqResults("另一位晴岚")
+                        if (scenario == "alreadyOpen") phone.page = thread("同学晴岚")
+                        null
+                    }
+                    is AgentAction.Tap -> thread("同学晴岚")
+                    else -> null
+                }
+            }
+            phone.run()
+            val opened = scenario == "stable" || scenario == "alreadyOpen"
+            assertEquals(if (opened) TaskStatus.COMPLETED else TaskStatus.WAITING_USER_TAKEOVER, phone.state.status)
+            assertEquals(1, phone.calls.count { it is AgentAction.Click })
+            assertEquals(if (scenario == "stable") 1 else 0, phone.calls.count { it is AgentAction.Tap })
+        }
+    }
+
+    @Test fun qqWaitsForTheSettledBatchBeforeResolvingAName() = runBlocking {
+        fun rows(vararg names: String) = frame(search.copy(text = "晴岚"), *qqResults(*names).nodes.toTypedArray())
+        val phone = Phone(frame(search)) { action ->
+            if (action is AgentAction.SetText) rows("同学晴岚") else rows("同学晴岚", "室友晴岚")
+        }
+        phone.run()
+        assertEquals(TaskStatus.WAITING_USER_TAKEOVER, phone.state.status)
+        assertTrue(phone.calls.none { it is AgentAction.Click || it is AgentAction.Tap })
+    }
+
+    @Test fun qqDoesNotRepeatTheQueryWhileAnEmptyListLoads() = runBlocking {
+        val loading = frame(label("result", "", 225).copy(viewIdResourceName = "$qq:id/result_layout"), list)
+        var waits = 0
+        val phone = Phone(frame(search)) { action ->
+            when (action) {
+                AgentAction.SetText("query", "晴岚") -> loading
+                is AgentAction.Wait -> if (++waits == 2) qqResults("同学晴岚") else loading
+                AgentAction.Click("contact0") -> thread("同学晴岚")
+                else -> null
+            }
+        }
+        phone.run()
+        assertEquals(TaskStatus.COMPLETED, phone.state.status)
+        assertEquals(1, phone.calls.count { it is AgentAction.SetText })
+    }
+
+    @Test fun qqNeverSelectsAmbiguousSuffixesOrSecondaryResults() = runBlocking {
+        val stale = frame(search, *qqResults("同学晴岚").nodes.toTypedArray())
+        val noAction = frame(*qqResults("同学晴岚").nodes.map {
+            if (it.nodeId == "row0") it.copy(isClickable = false) else it
+        }.toTypedArray())
+        for (page in listOf(qqResults(), qqResults("同学晴岚", "室友晴岚"), qqResults("晴岚读书"), stale, noAction)) {
+            val phone = Phone(frame(search)) { page }
+            phone.run()
+            assertEquals(TaskStatus.WAITING_USER_TAKEOVER, phone.state.status)
+            assertEquals(listOf(AgentAction.SetText("query", "晴岚")), phone.calls.filterNot { it is AgentAction.Wait })
+        }
+        val previous = qqResults("同学晴岚")
+        val old = Phone(previous) { previous }
+        old.run()
+        assertEquals(TaskStatus.WAITING_USER_TAKEOVER, old.state.status)
+        assertTrue(old.calls.all { it is AgentAction.Wait })
     }
 
     @Test fun ignoresMessagePreviewsPartialNamesAndOldSearchText() = runBlocking {

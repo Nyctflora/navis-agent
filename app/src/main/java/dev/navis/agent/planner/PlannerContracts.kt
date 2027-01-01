@@ -65,7 +65,8 @@ data class PlannerInput(
     val remainingSteps: Int,
     val remainingTimeMs: Long,
     val consecutiveNoProgressCount: Int = 0,
-    val visited: Set<NavigationStep> = emptySet()
+    val visited: Set<NavigationStep> = emptySet(),
+    val openedChat: ChatTarget? = null
 )
 
 /** 规划器只能提出下一步，不能签发本地授权或直接调用执行器。 */
@@ -75,7 +76,8 @@ sealed interface PlannerOutput {
         val expect: ActionExpectation = ActionExpectation.None,
         val rationale: String,
         val extractedUpdates: Map<String, ExtractedField> = emptyMap(),
-        val navigationStep: NavigationStep? = null
+        val navigationStep: NavigationStep? = null,
+        val openedChat: ChatTarget? = null
     ) : PlannerOutput
 
     data class AskUser(

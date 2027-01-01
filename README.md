@@ -23,7 +23,7 @@ Swipe between Tasks, Conversation and Settings, or tap and drag along the bottom
 ## How it works
 
 - **Local.** Navis Nano is a bundled INT8 ranker. Explicit launch requests resolve against the installed catalog before inference. A missing or blocked target never falls back to another app. The model handles subsequent actions and visible nodes. It works best with short, explicit Chinese instructions and accessible labels. A missing or uncertain target can require a manual step.
-- **Opening a chat.** For a request like `打开QQ，切换到晴岚的聊天界面`, both planners use the same local route. Navis looks for the exact contact name, can search in the app and checks the conversation title and input area before reporting success. The route never types in a message field.
+- **Opening a chat.** For a request like `打开QQ，切换到晴岚的聊天界面`, both planners use the same local route. Navis prefers exact contact names. After a QQ search it can also match a unique suffix in the Contacts section. It checks the full title and the message input area before reporting success. The route never types in a message field.
 - **Cloud.** Configure an OpenAI-compatible endpoint and enable tree sharing to use a remote planner. Vision, realtime microphone audio and screen sharing have separate controls. Credentials are stored locally with Android Keystore protection.
 - **Conversation.** A compatible realtime WebSocket endpoint supports text and voice. External services require your own credentials. No credentials are included.
 - **Updates.** A manual check reads a small manifest from this repository's latest release. Navis validates the download, package identity, version and signing certificate before handing it to the system installer.

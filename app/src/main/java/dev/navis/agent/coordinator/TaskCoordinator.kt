@@ -12,6 +12,7 @@ import dev.navis.agent.perception.SensitiveRedactor
 import dev.navis.agent.planner.ExtractedField
 import dev.navis.agent.planner.Planner
 import dev.navis.agent.planner.PlannerInput
+import dev.navis.agent.planner.ChatTarget
 import dev.navis.agent.planner.NavigationStep
 import dev.navis.agent.planner.PlannerOutput
 import dev.navis.agent.planner.TaskGoal
@@ -357,6 +358,7 @@ class TaskCoordinator(
         target: SelectedTarget?
     ) {
         val visited = mutableSetOf<NavigationStep>()
+        var openedChat: ChatTarget? = null
         var pendingTarget = target
         var staleRecoveryCount = 0
         var executePendingConfirmed = resumeConfirmedEnvelope
@@ -496,7 +498,8 @@ class TaskCoordinator(
                         remainingSteps = remainingSteps,
                         remainingTimeMs = remainingTimeMs,
                         consecutiveNoProgressCount = memory.consecutiveNoProgressCount,
-                        visited = visited.toSet()
+                        visited = visited.toSet(),
+                        openedChat = openedChat
                     )
                 )
 
@@ -723,10 +726,12 @@ class TaskCoordinator(
                         }
 
                         proposal.navigationStep?.let(visited::add)
+                        if (proposal.navigationStep == NavigationStep.OPEN_RESULT) openedChat = proposal.openedChat
                         if (fromChoice) visited.add(NavigationStep.OPEN_RESULT)
                         val shouldContinue = evaluateAndExecuteEnvelope(
                             envelope = envelope,
                             searching = proposal.navigationStep == NavigationStep.FILTER,
+                            contact = proposal.openedChat,
                             planningObs = obs,
                             goal = goal,
                             memory = memory,
@@ -785,7 +790,8 @@ class TaskCoordinator(
         goal: TaskGoal,
         memory: TaskMemory,
         myRevision: Long,
-        searching: Boolean = false
+        searching: Boolean = false,
+        contact: ChatTarget? = null
     ): Boolean {
         val remainingSteps = goal.maxSteps - memory.executedStepIds.size
         val remainingTimeMs = goal.maxExecutionTimeMs - currentActiveElapsedMs()
@@ -903,7 +909,30 @@ class TaskCoordinator(
         )
 
         val execStart = clockMs()
-        val executionResult = actionExecutor.execute(envelope, planningObs, execContext)
+        var executionResult = actionExecutor.execute(envelope, planningObs, execContext)
+        // Only a rejected, locally resolved contact click may fall back, once, on the same screen.
+        if (contact != null && !goal.allowSubmit && envelope.action is AgentAction.Click &&
+            executionResult is ExecutionResult.Failed && executionResult.errorCode == ProtocolErrorCode.UNSUPPORTED_ACTION &&
+            execContext.isStillActive()) {
+            observationSource.awaitUiSettle(timeoutMs = 350L)
+            val fresh = observationSource.captureObservation(selfPackageName)
+            if (fresh != null && execContext.isStillActive()) {
+                if (contact.isOpen(fresh)) {
+                    executionResult = ExecutionResult.Dispatched("已进入会话")
+                } else if (planningObs.sameInteractiveScreen(fresh)) {
+                    val point = contact.contactPoint(planningObs, envelope.action.nodeId)
+                    if (point != null) {
+                        val tap = envelope.copy(observationId = fresh.observationId, action = AgentAction.Tap(point),
+                            expect = ActionExpectation.ViewportChanged)
+                        val verdict = policyEngine.evaluate(tap, goal, fresh, myRevision, emptySet(),
+                            remainingSteps, goal.maxExecutionTimeMs - currentActiveElapsedMs())
+                        if (verdict == PolicyDecision.Allowed && execContext.isStillActive()) {
+                            executionResult = actionExecutor.execute(tap, fresh, execContext)
+                        }
+                    }
+                }
+            }
+        }
         val execElapsed = (clockMs() - execStart).coerceAtLeast(0L)
 
         if (isStoppedFlag.get() && !isRevisionActive(myRevision)) {

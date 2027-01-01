@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -65,9 +67,12 @@ internal fun LiveSessionScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
     Page {
         Column(Modifier.fillMaxWidth().padding(vertical = if (connected) 18.dp else 56.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.size(if (connected) 70.dp else 108.dp).prism(56.dp,
-                connecting || session.assistantSpeaking || session.userSpeaking), contentAlignment = Alignment.Center) {
-                Glyph(R.drawable.ic_voice, tint = colors.primary, size = if (connected) 40 else 60)
+            val active = connecting || session.assistantSpeaking || session.userSpeaking
+            Box(Modifier.size(if (connected) 70.dp else 108.dp)
+                .background(if (active) colors.primaryContainer else colors.secondaryContainer, CircleShape),
+                contentAlignment = Alignment.Center) {
+                Glyph(R.drawable.ic_voice, tint = if (active) colors.onPrimaryContainer else colors.onSecondaryContainer,
+                    size = if (connected) 40 else 60)
             }
             Text(when {
                 connecting -> "正在连接…"

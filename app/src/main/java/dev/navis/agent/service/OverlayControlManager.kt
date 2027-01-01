@@ -230,7 +230,7 @@ internal class OverlayControlManager(
                 }
                 decor.onApplyWindowInsets(insets)
             }
-            // 设置模糊前必须先创建 DecorView；系统停用跨窗口模糊时保留渐变与高光。
+            // Create the decor view before applying blur; the panel also has a solid tint fallback.
             if (!tucked && (editing || status.active) && Build.VERSION.SDK_INT >= 31) {
                 surface.setBackgroundBlurRadius(dp(if (editing) 24 else 14))
             }

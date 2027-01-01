@@ -13,7 +13,7 @@ android {
         minSdk = 30
         targetSdk = 37
         // 发布版本统一使用 主版本 × 10000 + 次版本 × 100 + 修订号。
-        val version = "1.2.0"
+        val version = "1.2.1"
         versionName = version
         versionCode = version.split('.').fold(0) { value, part ->
             value * 100 + part.toInt().also { require(it in 0..99) }

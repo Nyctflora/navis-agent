@@ -101,8 +101,8 @@ class VoiceCaptureActivity : ComponentActivity() {
                 val ready = state.phase == Phase.READY
                 val fits = state.transcript.length <= intent.getIntExtra(CAPACITY, 2000)
                 BackHandler(settings) { settings = false }
-                Column(Modifier.fillMaxWidth().background(colors.surface.copy(.96f), MaterialTheme.shapes.extraLarge)
-                    .prism(26.dp, active || playing, glass = true), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)
+                    .background(colors.surfaceContainerLow.copy(.98f)), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth().padding(top = 8.dp, start = 6.dp, end = 6.dp)) {
                         Text(if (settings) "录音转文字" else if (active) "正在录音" else if (playing) "正在回听" else "录音",
                             Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium)

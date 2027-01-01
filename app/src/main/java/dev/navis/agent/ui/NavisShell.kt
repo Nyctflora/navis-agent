@@ -147,7 +147,6 @@ internal fun NavisShell(runtime: NavisRuntime) {
 @Composable
 private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
     val choose by rememberUpdatedState(onSelect)
-    var scrubbing by remember { mutableStateOf(false) }
     Surface(
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth(), shape = CircleShape,
         color = colors.surface, shadowElevation = 2.dp
@@ -155,6 +154,7 @@ private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
         BoxWithConstraints(Modifier.padding(5.dp).selectableGroup().pointerInput(pager) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var scrubbing = false
                 var target = pager.currentPage
                 // 先判定滑动，再接管点击；快速划过时也要读取抬手位置，避免停在中间页。
                 try {
@@ -173,7 +173,6 @@ private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
                     }
                 } finally {
                     if (scrubbing) choose(tabs[target])
-                    scrubbing = false
                 }
             }
         }) {
@@ -181,12 +180,11 @@ private fun TabBar(pager: PagerState, onSelect: (Route) -> Unit) {
             // 指示器直接跟随分页偏移，松手与回弹沿用同一条动画曲线。
             Box(Modifier.offset {
                 IntOffset((width.toPx() * (pager.currentPage + pager.currentPageOffsetFraction)).roundToInt(), 0)
-            }.width(width).height(52.dp).background(colors.primaryContainer, CircleShape)
-                .prism(26.dp, scrubbing || pager.isScrollInProgress))
+            }.width(width).height(52.dp).background(colors.secondaryContainer, CircleShape))
             Row {
                 tabs.forEachIndexed { index, route ->
                     val active = pager.currentPage == index
-                    val tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant
+                    val tint = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant
                     Row(
                         Modifier.weight(1f).height(52.dp).clip(CircleShape)
                             .selectable(active, role = Role.Tab) { onSelect(route) },

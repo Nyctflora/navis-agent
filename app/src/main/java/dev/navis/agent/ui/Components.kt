@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -102,8 +103,23 @@ internal fun Line(
 }
 
 @Composable
+internal fun TaskCard(active: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surface,
+        border = if (active) BorderStroke(1.5.dp, colors.primary.copy(.6f))
+            else BorderStroke(1.dp, colors.outlineVariant)
+    ) { Column(content = content) }
+}
+
+@Composable
 internal fun Toggle(title: String, icon: Int, checked: Boolean, changed: (Boolean) -> Unit) {
-    Line(title, icon, action = { changed(!checked) }) { Switch(checked, onCheckedChange = null) }
+    Line(title, icon, action = { changed(!checked) }) {
+        Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(
+            checkedTrackColor = colors.primaryContainer, checkedThumbColor = colors.onPrimaryContainer
+        ))
+    }
 }
 
 @Composable
@@ -112,7 +128,8 @@ internal fun PrimaryAction(text: String, enabled: Boolean = true, icon: Int? = n
         onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp),
         enabled = enabled, shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.buttonColors(
-            disabledContainerColor = colors.primaryContainer, disabledContentColor = colors.onPrimaryContainer.copy(alpha = 0.72f)
+            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+            disabledContainerColor = colors.surfaceContainer, disabledContentColor = colors.onSurfaceVariant
         )
     ) {
         Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

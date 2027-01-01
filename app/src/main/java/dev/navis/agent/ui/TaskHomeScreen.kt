@@ -79,7 +79,7 @@ internal fun TaskHomeScreen(runtime: NavisRuntime, open: (Route) -> Unit) {
         if (state.status.active) {
             ActiveTask(runtime.coordinator, state, connected) { open(Route.Access) }
         } else {
-            GlowCard(active = focused) {
+            TaskCard(active = focused) {
                 BasicTextField(
                     value = instruction,
                     onValueChange = { if (it.length <= 2000) instruction = it },

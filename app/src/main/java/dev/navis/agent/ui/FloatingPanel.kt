@@ -1,8 +1,8 @@
 package dev.navis.agent.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,11 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -41,7 +41,6 @@ internal fun FloatingPanel(
     record: () -> Unit, submit: ((String) -> Unit) -> Unit
 ) {
     val controls = status.active
-    val dark = isSystemInDarkTheme()
     val opacity = style.opacity / 100f
     if (tucked || !expanded && !controls) {
         val label = if (controls) "展开任务控制" else "打开悬浮输入框"
@@ -56,14 +55,11 @@ internal fun FloatingPanel(
         )
         return
     }
-    val radius = if (expanded) 28.dp else 48.dp
-    val tint = if (dark) Color(0xFF161527) else Color(0xFFF9FAFF)
-    val tintAlpha = when {
-        blurred -> .48f + .28f * opacity
-        else -> .65f + .31f * opacity
-    }
-    val glass = Modifier.background(tint.copy(alpha = tintAlpha),
-        RoundedCornerShape(radius)).prism(radius, expanded || status == TaskStatus.RUNNING, glass = true)
+    val shape = RoundedCornerShape(if (expanded) 28.dp else 48.dp)
+    val tintAlpha = if (blurred) .62f + .28f * opacity else .72f + .26f * opacity
+    val glass = Modifier.clip(shape)
+        .background(colors.surfaceContainerLow.copy(alpha = tintAlpha))
+        .border(1.dp, colors.primary.copy(.22f), shape)
     when {
         controls -> Row(glass.heightIn(min = 52.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {

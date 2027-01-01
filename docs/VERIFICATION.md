@@ -1,4 +1,4 @@
-# Verifying Navis 1.2.0
+# Verifying Navis 1.2.1
 
 ## Build and tests
 
@@ -12,8 +12,8 @@ The **56 tests** cover coordination (12), policy and protocol (5), model clients
 The signed package is built for ARM64, Android 11 or later. Android lint flags missing native x86-64 support for ChromeOS, which is outside the phone target. Verify APK Signature Scheme v3 and 16 KB alignment with the Android SDK:
 
 ```sh
-apksigner verify --verbose --print-certs Navis-1.2.0-arm64-v8a.apk
-zipalign -c -P 16 4 Navis-1.2.0-arm64-v8a.apk
+apksigner verify --verbose --print-certs Navis-1.2.1-arm64-v8a.apk
+zipalign -c -P 16 4 Navis-1.2.1-arm64-v8a.apk
 ```
 
 Release signer SHA-256: `cb09fb014df6e77a7b4dda9bdacb0f47a08e2d38c43507e943f16a6187bfb761`. The APK digest changes with each release; use the matching `SHA256SUMS` asset.
@@ -34,6 +34,12 @@ The test environment was an isolated Android 15 emulator (API 35, Chinese locale
 | Floating input | Change size and transparency, drag across the screen, expand the input, move it by its handle and submit a task. Swipe to tuck, drag inward to restore and tap the edge to expand. Check automatic docking and height restoration after opening and closing the keyboard on both sides. |
 | Layout | Check the light and dark themes, a 320 dp wide viewport at 1.35 font scale, and rotation. |
 | Update | From a lower version with the same production signer, check, download, grant installation permission, confirm in Android, and recheck the version. |
+
+### 1.2.1 results
+
+- The signed ARM64 APK (3,051,340 bytes, version code 10201) passed v3 signature, 16 KB alignment and update manifest checks. All 56 unit tests passed. Release lint reported only the ChromeOS ABI warning above.
+- On an Android 15 emulator, installing over 1.2.0 preserved the app ID, first install time and accessibility binding. The installed APK matched the release SHA-256. The floating disc docked on both edges, opened the lavender input panel and folded back after closing.
+- Checked the task, conversation and settings pages with swipe navigation. Verified the recording controls in light and dark themes on the debug build, where screenshots of the recording window are enabled.
 
 ### 1.2.0 evidence
 

@@ -21,7 +21,7 @@ internal fun ActiveTask(coordinator: TaskCoordinator, state: TaskRunSnapshot, co
     fun revealTarget() {
         if (state.latestObservation?.packageName in state.allowedPackages) activity?.moveTaskToBack(true)
     }
-    GlowCard(state.status == TaskStatus.RUNNING) {
+    TaskCard(state.status == TaskStatus.RUNNING) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(state.instruction, fontSize = 18.sp, lineHeight = 28.sp, maxLines = 5)
             Text("${state.status.label}  ·  ${state.stepsExecuted} 步", color = colors.primary)
